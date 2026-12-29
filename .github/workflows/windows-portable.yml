@@ -40,7 +40,7 @@ jobs:
       - name: Assemble portable folder
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force "dist/Local AI Studio Agent/data/models", "dist/Local AI Studio Agent/data/workspace", "dist/Local AI Studio Agent/data/logs" | Out-Null
+          New-Item -ItemType Directory -Force "dist/Local AI Studio Agent/data/models", "dist/Local AI Studio Agent/data/workspace", "dist/Local AI Studio Agent/data/logs", "dist/Local AI Studio Agent/runtime" | Out-Null
           Copy-Item README.md "dist/Local AI Studio Agent/README.md"
           Copy-Item runtime/llama "dist/Local AI Studio Agent/runtime/llama" -Recurse -Force
           Compress-Archive -Path "dist/Local AI Studio Agent/*" -DestinationPath "Local-AI-Studio-Agent-Windows-x64.zip" -CompressionLevel Optimal
