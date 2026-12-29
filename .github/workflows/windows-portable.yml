@@ -1,0 +1,51 @@
+name: Windows portable
+
+on:
+  push:
+    tags:
+      - "agent-build-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: las-agent-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/tags/agent-build-') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+      - name: Compile Python sources
+        run: python -m py_compile main.py engine.py agent.py tools.py
+      - name: Prepare llama.cpp runtime
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./scripts/prepare-engine.ps1
+      - name: Build portable application
+        run: pyinstaller --noconfirm --clean --windowed --onedir --name "Local AI Studio Agent" --add-binary "runtime/llama;runtime/llama" main.py
+      - name: Assemble portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "dist/Local AI Studio Agent/data/models", "dist/Local AI Studio Agent/data/workspace", "dist/Local AI Studio Agent/data/logs" | Out-Null
+          Copy-Item README.md "dist/Local AI Studio Agent/README.md"
+          Copy-Item runtime/llama "dist/Local AI Studio Agent/runtime/llama" -Recurse -Force
+          Compress-Archive -Path "dist/Local AI Studio Agent/*" -DestinationPath "Local-AI-Studio-Agent-Windows-x64.zip" -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Local-AI-Studio-Agent-Windows-x64
+          path: Local-AI-Studio-Agent-Windows-x64.zip
+          retention-days: 14
