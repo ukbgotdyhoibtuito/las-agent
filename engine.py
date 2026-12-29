@@ -17,6 +17,8 @@ def prepare_storage():
 
 def runtime_environment():
     env = os.environ.copy(); home = DATA / "runtime_home"; temp = DATA / "tmp"
+    for folder in (home, home/"AppData"/"Roaming", home/"AppData"/"Local", temp, DATA/"cache"):
+        folder.mkdir(parents=True,exist_ok=True)
     env.update({"HOME":str(home),"USERPROFILE":str(home),"APPDATA":str(home/"AppData"/"Roaming"),
                 "LOCALAPPDATA":str(home/"AppData"/"Local"),"TEMP":str(temp),"TMP":str(temp),
                 "TMPDIR":str(temp),"XDG_CACHE_HOME":str(DATA/"cache"),"HF_HOME":str(DATA/"cache"/"huggingface")})
@@ -33,12 +35,13 @@ class ReadyWorker(QThread):
     ready = Signal(); failed = Signal(str)
     def run(self):
         deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not self.isInterruptionRequested():
             try:
                 with urllib.request.urlopen(API_BASE + "/health", timeout=1) as r:
                     if r.status == 200: self.ready.emit(); return
-            except Exception: time.sleep(.25)
-        self.failed.emit("llama-server가 90초 안에 준비되지 않았습니다. data/logs/engine.log를 확인하세요.")
+            except Exception: self.msleep(250)
+        if not self.isInterruptionRequested():
+            self.failed.emit("llama-server가 90초 안에 준비되지 않았습니다. data/logs/engine.log를 확인하세요.")
 
 class EngineController(QObject):
     started = Signal(); failed = Signal(str); stopped = Signal()
@@ -49,7 +52,9 @@ class EngineController(QObject):
         try:
             prepare_storage(); model = Path(model_path).resolve()
             if not model.is_file() or model.suffix.lower() != ".gguf": raise ValueError("유효한 GGUF 파일을 선택하세요.")
-            server = bundled_server(); self.log_handle = (DATA/"logs"/"engine.log").open("a",encoding="utf-8")
+            server = bundled_server()
+            if self.log_handle: self.log_handle.close()
+            self.log_handle = (DATA/"logs"/"engine.log").open("a",encoding="utf-8")
             self.process = subprocess.Popen([str(server),"--model",str(model),"--host",HOST,"--port",str(PORT),
                 "--ctx-size","8192","--n-predict","2048"], cwd=str(APP_ROOT), env=runtime_environment(),
                 stdin=subprocess.DEVNULL, stdout=self.log_handle, stderr=subprocess.STDOUT,
@@ -58,7 +63,8 @@ class EngineController(QObject):
             self.ready_worker.failed.connect(self.failed.emit); self.ready_worker.start()
         except Exception as exc: self.failed.emit(str(exc))
     def stop(self):
-        if self.ready_worker and self.ready_worker.isRunning(): self.ready_worker.requestInterruption()
+        if self.ready_worker and self.ready_worker.isRunning():
+            self.ready_worker.requestInterruption(); self.ready_worker.wait(1500)
         process, self.process = self.process, None
         if process and process.poll() is None:
             try:

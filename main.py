@@ -5,13 +5,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication,QFileDialog,QHBoxLayout,QLabel,QLineEdit,QMainWindow,
  QMessageBox,QPushButton,QPlainTextEdit,QSplitter,QVBoxLayout,QWidget)
 from agent import AgentWorker
-from engine import DATA,MODEL_DIR,EngineController,prepare_storage
+from engine import MODEL_DIR,EngineController,prepare_storage
 
 class MainWindow(QMainWindow):
  def __init__(self):
   super().__init__(); prepare_storage(); self.setWindowTitle("Local AI Studio Agent"); self.resize(1080,760)
   self.engine=EngineController(); self.engine.started.connect(self._engine_started); self.engine.failed.connect(self._show_error)
-  self.worker=None; self.history=[]; self.selected_model=None; self.current_user_text=""
+  self.worker=None; self.history=[]; self.selected_model=None; self.engine_ready=False
   row=QHBoxLayout(); self.model_label=QLabel("GGUF 모델을 선택하세요")
   self.pick_button=QPushButton("모델 선택"); self.start_button=QPushButton("모델 실행"); self.engine_stop=QPushButton("엔진 종료")
   self.pick_button.clicked.connect(self._pick_model); self.start_button.clicked.connect(self._start_engine); self.engine_stop.clicked.connect(self.engine.stop)
@@ -25,8 +25,7 @@ class MainWindow(QMainWindow):
   input_row=QHBoxLayout(); input_row.addWidget(self.input,1); input_row.addWidget(self.send_button); input_row.addWidget(self.stop_button)
   self.status=QLabel("모델을 선택하고 실행하세요.")
   root=QVBoxLayout(); root.addLayout(row); root.addWidget(splitter,1); root.addLayout(input_row); root.addWidget(self.status)
-  central=QWidget(); central.setLayout(root); self.setCentralWidget(central)
-  self._load_model()
+  central=QWidget(); central.setLayout(root); self.setCentralWidget(central); self._load_model()
  def _load_model(self):
   models=sorted(MODEL_DIR.glob("*.gguf"),key=lambda p:p.name.casefold())
   if models: self.selected_model=str(models[0]); self.model_label.setText(models[0].name)
@@ -36,18 +35,18 @@ class MainWindow(QMainWindow):
  def _start_engine(self):
   if not self.selected_model: self._pick_model()
   if not self.selected_model: return
-  self.status.setText("llama-server 시작 중…"); self.start_button.setEnabled(False); self.engine.start(self.selected_model)
+  self.engine_ready=False; self.status.setText("llama-server 시작 중…"); self.start_button.setEnabled(False); self.engine.start(self.selected_model)
  def _engine_started(self):
-  self.start_button.setEnabled(True); self.status.setText("모델 실행 중 · 127.0.0.1:11437"); self._timeline("llama-server 준비 완료")
+  self.engine_ready=True; self.start_button.setEnabled(True); self.status.setText("모델 실행 중 · 127.0.0.1:11437"); self._timeline("llama-server 준비 완료")
  def _show_error(self,message):
-  self.start_button.setEnabled(True); self.status.setText("오류"); QMessageBox.critical(self,"Local AI Studio Agent",message)
+  self.engine_ready=False; self.start_button.setEnabled(True); self.status.setText("오류"); QMessageBox.critical(self,"Local AI Studio Agent",message)
  def _timeline(self,message): self.timeline.appendPlainText(message)
  def _send(self):
   text=self.input.text().strip()
   if not text or (self.worker and self.worker.isRunning()): return
-  if not self.engine.process or self.engine.process.poll() is not None:
+  if not self.engine_ready:
    QMessageBox.information(self,"모델 필요","먼저 GGUF 모델을 선택하고 실행하세요."); return
-  self.input.clear(); self.current_user_text=text; self.chat.appendPlainText("나: "+text); self._timeline("새 태스크 시작")
+  self.input.clear(); self.chat.appendPlainText("나: "+text); self._timeline("새 태스크 시작")
   self.send_button.setEnabled(False); self.history.append({"role":"user","content":text})
   self.worker=AgentWorker(text,self.history[:-1])
   self.worker.timeline.connect(self._timeline); self.worker.answer.connect(self._answer); self.worker.failed.connect(self._agent_error)

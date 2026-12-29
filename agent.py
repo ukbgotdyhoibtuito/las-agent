@@ -59,6 +59,9 @@ class AgentWorker(QThread):
   data=json.loads(body); choices=data.get("choices") or []
   if not choices: raise RuntimeError("모델이 응답을 반환하지 않았습니다.")
   return str((choices[0].get("message") or {}).get("content") or "")
+ def _run_tool(self,name,args):
+  try: return execute_tool(name,args)
+  except Exception as exc: return {"error":str(exc)}
  def run(self):
   messages=[{"role":"system","content":system_prompt()}]+self.history[-16:]+[{"role":"user","content":self.user_text}]
   calls=0; denied=set()
@@ -85,8 +88,8 @@ class AgentWorker(QThread):
        if self.cancel_event.is_set(): self.timeline.emit("승인 대기 중 중지됨"); return
       if not approval.approved:
        denied.add(signature); tool_result={"cancelled":True,"message":"사용자가 작업을 거부했습니다. 같은 작업을 다시 요청하지 마세요."}
-      else: tool_result=execute_tool(name,args)
-    else: tool_result=execute_tool(name,args)
+      else: tool_result=self._run_tool(name,args)
+    else: tool_result=self._run_tool(name,args)
     self.timeline.emit(f"도구 결과 확인 · {name} · {json.dumps(tool_result,ensure_ascii=False)[:500]}")
     messages.append({"role":"user","content":json.dumps({"type":"tool_result","tool":name,"result":tool_result},ensure_ascii=False)})
    self.answer.emit("최대 작업 단계에 도달했습니다. 남은 작업이 있으면 이어서 요청하세요.")
