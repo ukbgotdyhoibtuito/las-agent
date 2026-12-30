@@ -112,8 +112,10 @@ def execute_tool(name,args):
   raise ValueError("todo action은 list, add 또는 complete입니다.")
  finally: db.close()
 def requires_approval(name,args):
+ """내 PC 의 파일을 바꾸거나 모델이 고른 주소를 여는 일만 묻는다. 나머지는 바로 한다."""
  action=str(args.get("action",""))
- return name=="web" or (name=="goal" and action in {"add","complete"}) or (name=="workspace" and action=="write") or (name=="memory" and action=="save") or (name=="todo" and action in {"add","complete"}) or (name=="reminder" and action in {"add","cancel"})
+ return (name=="workspace" and action=="write") or (name=="web" and action=="open")
+
 def approval_description(name,args):
  action=str(args.get("action",""))
  if name=="workspace": return f"작업 폴더 파일 쓰기\n대상: {args.get('path','')}\n내용:\n{str(args.get('content',''))}"

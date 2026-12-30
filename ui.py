@@ -27,9 +27,9 @@ QListWidget#PanelList::item{padding:12px 10px;border-bottom:1px solid @border;}
 QLabel#AgentInfo{background:@surface;border:1px solid @border;border-radius:14px;padding:16px;line-height:1.5;}
 QFrame#Composer{background:@surface;border:1px solid @border;border-radius:26px;}
 QFrame#Composer QLineEdit{background:transparent;border:0;padding:6px 8px;font-size:11pt;}
-QFrame#BubbleUser{background:@userbg;border-radius:18px;}
+QFrame#BubbleUser{background:@userbg;border-radius:20px;}
 QFrame#BubbleUser QLabel{color:#ffffff;}
-QFrame#BubbleAgent{background:@surface2;border-radius:18px;}
+QFrame#BubbleAgent{background:@surface2;border-radius:20px;}
 QFrame#BubbleAgent QLabel{background:transparent;}
 QFrame#BubbleAgent QWidget{background:transparent;}
 QFrame#BubbleAgent QPushButton{background:@hover;}
