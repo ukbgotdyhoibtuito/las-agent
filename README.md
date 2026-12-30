@@ -93,7 +93,8 @@ Local AI Studio 의 파랑 + ✳ 에 도는 궤도와 점을 더함. 그림은 `
 ## 확인한 것 / 확인하지 못한 것
 - 확인한 것: 참고 저장소의 `PROJECT-CONTEXT.md`, `engine_runtime.py`, `agent_runtime.py`, `scripts/prepare-engine.ps1`, `.github/workflows/qt-windows-package.yml`을 읽고 별도 포트·데이터 폴더·llama-server 준비 방식과 통일 JSON 에이전트 패턴을 참고했습니다. 참고 저장소 파일은 수정하지 않았습니다.
 - 변경 전 기준선: 2026-12-30 `main`의 `499e5d0` 커밋과 GitHub Actions `Windows portable` 빌드 11을 확인했습니다. Python 소스 컴파일, llama.cpp CPU 런타임 준비, PyInstaller 포터블 폴더 구성, ZIP 업로드와 `agent-build-11` 릴리스가 성공한 상태였습니다.
-- 이번 변경의 빌드·단위 테스트 결과는 새 GitHub Actions 실행이 끝난 뒤 확인합니다.
+- 확인한 것: 이번 변경 커밋 `4b19481`의 GitHub Actions `Windows portable` 빌드 13이 성공했습니다. Python 소스 컴파일, 단위 테스트 9개, llama.cpp CPU 런타임 준비, PyInstaller 빌드, 포터블 ZIP 업로드와 `agent-build-13` 릴리스까지 완료됐습니다.
+- 아직 확인하지 못한 것: 실제 Windows PC에서 GUI를 조작하며 GGUF 추론, 승인·거절, 중지, 예약 실행을 직접 확인하는 실기 테스트는 남아 있습니다.
 - 코드 정적 검사는 커밋·푸시 전에 수행하도록 워크플로에 포함했습니다.
 
 ## 다음 할 일 (12-30 코드 점검 기준, 위에서부터)
