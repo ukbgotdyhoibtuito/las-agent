@@ -55,14 +55,20 @@
 - 중지 버튼은 진행 중인 모델 HTTP 요청을 끊고 반복 루프를 종료합니다. 이미 승인 후 실행 중인 짧은 파일/SQLite 작업은 원자적으로 끝날 수 있습니다.
 
 ## 빌드
-GitHub Actions의 `Windows portable` 워크플로는 `agent-build-N` 형식 태그 푸시로 실행됩니다. 성공하면 `Local-AI-Studio-Agent-Windows-x64.zip` 아티팩트를 생성합니다. 워크플로는 릴리스 태그를 임의 생성하지 않습니다.
+`main` 에 푸시하면(md 만 바뀐 경우 제외) GitHub Actions `Windows portable` 이 빌드하고 `agent-build-N` 릴리스에 `Local-AI-Studio-Agent-Windows-x64.zip` 을 올립니다. N 은 워크플로 실행 번호입니다.
 
 ## 확인한 것 / 확인하지 못한 것
 - 확인한 것: 참고 저장소의 `PROJECT-CONTEXT.md`, `engine_runtime.py`, `agent_runtime.py`, `scripts/prepare-engine.ps1`, `.github/workflows/qt-windows-package.yml`을 읽고 별도 포트·데이터 폴더·llama-server 준비 방식과 통일 JSON 에이전트 패턴을 참고했습니다. 참고 저장소 파일은 수정하지 않았습니다.
 - 아직 확인하지 못한 것: 이 실행 환경에서 Windows GUI 실행, 실제 GGUF 추론, 승인 팝업 상호작용, llama-server 다운로드 및 Windows 포터블 빌드를 실행하지 못했습니다. GitHub Actions 실행 결과를 확인한 뒤 Windows PC에서 실제 모델로 검증해야 합니다.
 - 코드 정적 검사는 커밋·푸시 전에 수행하도록 워크플로에 포함했습니다.
 
-## 다음 할 일
-- Windows PC에서 실제 GGUF 모델로 채팅·도구 호출·중지·승인 거부를 확인
-- 사용자 PC의 CPU/RAM 조건에 맞춰 컨텍스트 기본값과 llama-server 옵션 검토
-- Windows 포터블 ZIP 실기동 및 작업 폴더 경계 테스트
+## 다음 할 일 (12-30 코드 점검 기준, 위에서부터)
+- [ ] **응답 해석 완화:** 지금은 JSON 앞뒤에 ``` 나 설명이 한 글자만 붙어도 태스크가 실패. las-desktop `agent_runtime.parse_reply` 처럼 모든 모델에 같은 방식으로: 도구 JSON 을 찾고, 없으면 글을 답변으로 처리.
+- [ ] **대화 기록 형식:** 지난 답변은 평문으로, 도구 결과는 버려진 채 전달됨. 오류가 난 턴은 user 메시지가 연속으로 남음.
+- [ ] **컨텍스트 넘침:** 8192 고정, 잘라내기 없음 (파일 읽기는 512KB 까지 허용).
+- [ ] **GPU(Vulkan) 런타임:** 지금은 CPU 전용. las-desktop 방식 재사용.
+- [ ] **대화 저장:** 앱을 끄면 대화가 사라짐.
+- [ ] **기억·할 일 화면:** 지금은 모델을 통해서만 보고 고칠 수 있음.
+- [ ] **승인 창:** 파일 내용을 1200자까지만 보여 줌.
+- [ ] **엔진 시작 확인:** 서버가 바로 죽어도 90초를 기다림. 같은 포트의 다른 서버를 준비 완료로 착각할 수 있음.
+- [ ] Windows 에서 실제 GGUF 로 채팅·도구 호출·중지·승인 거부 확인.

@@ -2,12 +2,12 @@ name: Windows portable
 
 on:
   push:
-    tags:
-      - "agent-build-*"
+    branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: las-agent-windows-${{ github.ref }}
@@ -15,7 +15,6 @@ concurrency:
 
 jobs:
   build:
-    if: startsWith(github.ref, 'refs/tags/agent-build-') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -49,3 +48,9 @@ jobs:
           name: Local-AI-Studio-Agent-Windows-x64
           path: Local-AI-Studio-Agent-Windows-x64.zip
           retention-days: 14
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "agent-build-${{ github.run_number }}" Local-AI-Studio-Agent-Windows-x64.zip --target "${{ github.sha }}" --title "Local AI Studio Agent build ${{ github.run_number }}" --notes "Windows x64 portable (CPU)"
