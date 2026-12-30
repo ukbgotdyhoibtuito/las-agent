@@ -11,6 +11,7 @@ from app_icon import draw as draw_logo,make_icon
 from ui import PALETTES,stylesheet
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
 from tools import delete_item,due_reminders,saved_items,take_due
+from task_store import create_task, finish_task, fail_task, recover_tasks
 from updater import UpdateCheckWorker,UpdateDownloadWorker,can_update,current_build,launch_apply
 
 SETTINGS,HISTORY=DATA/"settings.json",DATA/"history.json"
@@ -45,6 +46,7 @@ class MainWindow(QMainWindow):
   self.engine=EngineController(); self.engine.started.connect(self._engine_started); self.engine.failed.connect(self._show_error)
   self.engine.stopped.connect(self._engine_stopped)
   self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.typing=None; self.scheduled=False
+  self.notified_reminders=set(); self.active_task_id=None; self.interrupted_tasks=recover_tasks()
   self.history=load_json(HISTORY,[])  # 대화 한 번(턴)마다 메시지 목록 하나
   header=QHBoxLayout(); logo=QLabel(); mark=QPixmap.fromImage(draw_logo(48,PALETTES["light" if QApplication.styleHints().colorScheme()==Qt.ColorScheme.Light else "dark"]["text"])); mark.setDevicePixelRatio(2); logo.setPixmap(mark); header.addWidget(logo); header.addWidget(QLabel("Local AI Studio Agent")); header.addStretch(1)
   self.model_button=self._button("모델 선택",self._pick_model); header.addWidget(self.model_button)
@@ -191,7 +193,10 @@ class MainWindow(QMainWindow):
  def _engine_started(self):
   self.engine_ready=True; self.status.setText("")
   if self.pending: text,self.pending=self.pending,None; self._run(text)
-  else: QTimer.singleShot(0,self._check_reminders)
+  else:
+   if self.interrupted_tasks:
+    self.status.setText(f"중단된 작업 {len(self.interrupted_tasks)}개가 저장되어 있어요. 중복 실행을 막기 위해 자동 재실행하지 않았습니다.")
+   else: QTimer.singleShot(0,self._check_reminders)
  def _engine_stopped(self):
   self.engine_ready=False; self.status.setText("모델이 꺼져 있어요.")
  def _show_error(self,message):
@@ -210,7 +215,9 @@ class MainWindow(QMainWindow):
   if self.engine_ready: self._run(text); return
   self.pending=text; self.status.setText("모델이 켜지면 바로 시작할게요…")
   if not (self.engine.process and self.engine.process.poll() is None): self._start_engine()
- def _run(self,text):
+ def _run(self,text,task_id=None):
+  if task_id is None: task_id=create_task(text,self.history)
+  self.active_task_id=task_id
   self._show_typing(); self._busy(True)
   self.worker=AgentWorker(text,self.history)
   self.worker.turn.connect(self._turn); self.worker.answer.connect(self._answer)
@@ -223,8 +230,13 @@ class MainWindow(QMainWindow):
   self.history=(self.history+[turn])[-50:]; save_json(HISTORY,self.history)
  def _answer(self,text):
   self._hide_typing(); self._add_agent(text)
+  if self.active_task_id is not None:
+   finish_task(self.active_task_id,text); self.active_task_id=None
   if self.scheduled: self._notify(text)
- def _agent_error(self,message): self._hide_typing(); self._add_agent("문제가 생겼어요: "+message)
+ def _agent_error(self,message):
+  self._hide_typing(); self._add_agent("문제가 생겼어요: "+message)
+  if self.active_task_id is not None:
+   fail_task(self.active_task_id,message); self.active_task_id=None
  def _finished(self):
   self._busy(False); self._hide_typing(); self.scheduled=False
   QTimer.singleShot(300,self._check_reminders)

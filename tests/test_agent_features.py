@@ -8,7 +8,31 @@ from unittest.mock import patch
 
 import tools
 import web
+import task_store
 from agent import parse_reply
+
+
+class PersistentTaskTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.data_patch = patch.object(task_store, "DATA", Path(self.temp.name))
+        self.data_patch.start()
+
+    def tearDown(self):
+        self.data_patch.stop()
+        self.temp.cleanup()
+
+    def test_running_task_is_preserved_as_interrupted_not_replayed(self):
+        task_id = task_store.create_task("이어서 작업", [])
+        recovered = task_store.recover_tasks()
+        self.assertEqual([item["id"] for item in recovered], [task_id])
+        self.assertEqual(recovered[0]["prompt"], "이어서 작업")
+        self.assertEqual(task_store.recover_tasks()[0]["id"], task_id)
+
+    def test_completed_task_is_not_recovered(self):
+        task_id = task_store.create_task("완료할 작업", [])
+        task_store.finish_task(task_id, "완료")
+        self.assertEqual(task_store.recover_tasks(), [])
 
 
 class AgentProtocolTests(unittest.TestCase):
