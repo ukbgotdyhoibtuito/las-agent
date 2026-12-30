@@ -6,6 +6,7 @@ from PySide6.QtGui import QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QFrame,QGridLayout,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,
  QMainWindow,QMenu,QMessageBox,QPushButton,QPlainTextEdit,QScrollArea,QTabWidget,QVBoxLayout,QWidget)
 from agent import AgentWorker
+from download import CATALOG,DownloadWorker,target_path
 from app_icon import draw as draw_logo,make_icon
 from ui import PALETTES,TaskTimeline,stylesheet
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
@@ -43,7 +44,7 @@ class MainWindow(QMainWindow):
   super().__init__(); prepare_storage(); self.setWindowTitle("Local AI Studio Agent"); self.resize(980,760)
   self.engine=EngineController(); self.engine.started.connect(self._engine_started); self.engine.failed.connect(self._show_error)
   self.engine.stopped.connect(self._engine_stopped)
-  self.worker=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.timeline=None; self.used_tool=False
+  self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.timeline=None; self.used_tool=False
   self.history=load_json(HISTORY,[])  # 대화 한 번(턴)마다 메시지 목록 하나
   header=QHBoxLayout(); logo=QLabel(); mark=QPixmap.fromImage(draw_logo(48,PALETTES["light" if QApplication.styleHints().colorScheme()==Qt.ColorScheme.Light else "dark"]["text"])); mark.setDevicePixelRatio(2); logo.setPixmap(mark); header.addWidget(logo); header.addWidget(QLabel("Local AI Studio Agent")); header.addStretch(1)
   self.model_button=self._button("모델 선택",self._pick_model); header.addWidget(self.model_button)
@@ -67,7 +68,7 @@ class MainWindow(QMainWindow):
   central=QWidget(); central.setLayout(root); self.setCentralWidget(central)
   self._load_model(); self._render_history(); self.input.setFocus()
   if self.selected_model: QTimer.singleShot(0,self._start_engine)  # 지난 모델은 알아서 켠다
-  else: self.status.setText("먼저 오른쪽 위 '모델 선택'에서 GGUF 파일을 골라 주세요.")
+  else: self.status.setText("먼저 오른쪽 위 '모델 선택'에서 모델을 받아 주세요.")
  def check_update(self,manual=False):
   """manual 이 아니면(실행 시) 새 빌드가 있을 때만 알린다."""
   self.update_check=UpdateCheckWorker()
@@ -136,8 +137,33 @@ class MainWindow(QMainWindow):
   models=[saved] if saved.is_file() else sorted(MODEL_DIR.glob("*.gguf"),key=lambda p:p.name.casefold())
   if models: self.selected_model=str(models[0]); self.model_button.setText(models[0].name)
  def _pick_model(self):
+  """받은 모델 고르기, 추천 모델 받기, 내 파일 열기를 한 창에서."""
+  if self.download and self.download.isRunning(): return
+  dialog=QDialog(self); dialog.setWindowTitle("모델"); dialog.resize(460,320); box=QVBoxLayout(dialog)
+  items=QListWidget(); box.addWidget(items)
+  def add(text,value): item=QListWidgetItem(text); item.setData(Qt.ItemDataRole.UserRole,value); items.addItem(item)
+  for path in sorted(MODEL_DIR.glob("*.gguf")): add(f"✓ {path.stem}  (받음)",("file",str(path)))
+  for name,repo,size,note in CATALOG:
+   if not target_path(repo).is_file(): add(f"⬇ {name}  ·  {size}GB  ·  {note}",("repo",repo))
+  items.setCurrentRow(0); items.itemDoubleClicked.connect(lambda _:dialog.accept())
+  row=QHBoxLayout(); box.addLayout(row); other=[]
+  row.addWidget(self._button("내 파일 선택…",lambda:(other.append(True),dialog.accept()))); row.addStretch(1)
+  use=self._button("사용 / 받기",dialog.accept); use.setObjectName("Primary"); row.addWidget(use)
+  if dialog.exec()!=QDialog.DialogCode.Accepted: return
+  if other: self._pick_file(); return
+  if not items.currentItem(): return
+  kind,value=items.currentItem().data(Qt.ItemDataRole.UserRole)
+  if kind=="file": self._use_model(value); return
+  self.download=DownloadWorker(value); self.download.progress.connect(self.status.setText)
+  self.download.completed.connect(self._downloaded); self.model_button.setText("받는 중…"); self.download.start()
+ def _downloaded(self,ok,value):
+  if ok: self._use_model(value); return
+  self.model_button.setText("모델 선택"); self.status.setText(value)
+ def _use_model(self,path):
+  self.selected_model=path; self.model_button.setText(Path(path).name); self._start_engine()
+ def _pick_file(self):
   path,_=QFileDialog.getOpenFileName(self,"GGUF 모델 선택",str(MODEL_DIR),"GGUF 모델 (*.gguf)")
-  if path: self.selected_model=path; self.model_button.setText(Path(path).name); self._start_engine()
+  if path: self._use_model(path)
  def _start_engine(self):
   if not self.selected_model: return
   save_json(SETTINGS,{"model":self.selected_model}); self.engine.start(self.selected_model)
@@ -195,6 +221,7 @@ class MainWindow(QMainWindow):
   row.addWidget(deny); row.addWidget(allow); box.addLayout(row)
   request.decide(dialog.exec()==QDialog.DialogCode.Accepted)
  def closeEvent(self,event):
+  if self.download and self.download.isRunning(): self.download.requestInterruption(); self.download.wait(3000)
   if self.worker and self.worker.isRunning(): self.worker.stop(); self.worker.wait(1500)
   self.engine.stop(); event.accept()
 
