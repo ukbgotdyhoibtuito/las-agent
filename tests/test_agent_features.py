@@ -29,6 +29,14 @@ class PersistentTaskTests(unittest.TestCase):
         self.assertEqual(recovered[0]["prompt"], "이어서 작업")
         self.assertEqual(task_store.recover_tasks()[0]["id"], task_id)
 
+    def test_goals_persist_and_can_be_removed(self):
+        goal_id = task_store.add_goal("개인 에이전트 만들기", "작업을 지속적으로 관리")
+        goal = task_store.get_goal(goal_id)
+        self.assertEqual(goal["title"], "개인 에이전트 만들기")
+        self.assertEqual(task_store.list_goals()[0]["id"], goal_id)
+        task_store.delete_goal(goal_id)
+        self.assertIsNone(task_store.get_goal(goal_id))
+
     def test_completed_task_is_not_recovered(self):
         task_id = task_store.create_task("완료할 작업", [])
         task_store.finish_task(task_id, "완료")

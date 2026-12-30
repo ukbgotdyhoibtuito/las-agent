@@ -4,14 +4,14 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QFrame,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,
- QMainWindow,QMenu,QMessageBox,QPushButton,QSystemTrayIcon,QScrollArea,QTabWidget,QVBoxLayout,QWidget)
+ QMainWindow,QMenu,QMessageBox,QPushButton,QSystemTrayIcon,QScrollArea,QTabWidget,QVBoxLayout,QWidget,QStackedWidget,QInputDialog)
 from agent import AgentWorker
 from download import CATALOG,DownloadWorker,target_path
 from app_icon import draw as draw_logo,make_icon
 from ui import PALETTES,stylesheet
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
 from tools import delete_item,due_reminders,saved_items,take_due
-from task_store import create_task, finish_task, fail_task, recover_tasks
+from task_store import create_task, finish_task, fail_task, recover_tasks, list_tasks, add_goal, list_goals, get_goal, delete_goal
 from updater import UpdateCheckWorker,UpdateDownloadWorker,can_update,current_build,launch_apply
 
 SETTINGS,HISTORY=DATA/"settings.json",DATA/"history.json"
@@ -66,8 +66,27 @@ class MainWindow(QMainWindow):
   self.status=QLabel(""); self.status.setObjectName("Muted"); self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
   bottom=QWidget(); bottom.setMaximumWidth(780); box=QVBoxLayout(bottom); box.setContentsMargins(0,0,0,0); box.addWidget(composer); box.addWidget(self.status)
   low=QHBoxLayout(); low.addStretch(1); low.addWidget(bottom,100); low.addStretch(1)
-  root=QVBoxLayout(); root.setContentsMargins(18,12,18,10); root.addLayout(header); root.addWidget(self.scroll,1); root.addLayout(low)
-  central=QWidget(); central.setLayout(root); self.setCentralWidget(central)
+  chat_page=QWidget(); root=QVBoxLayout(chat_page); root.setContentsMargins(18,12,18,10); root.addLayout(header); root.addWidget(self.scroll,1); root.addLayout(low)
+  self.pages=QStackedWidget(); self.pages.addWidget(chat_page); self.section_lists={}
+  self.sidebar=QFrame(); self.sidebar.setObjectName("Sidebar"); self.sidebar.setFixedWidth(190)
+  side=QVBoxLayout(self.sidebar); side.setContentsMargins(12,18,12,14); side.setSpacing(7)
+  brand=QLabel("✳  Local AI Studio"); brand.setObjectName("Brand"); side.addWidget(brand); side.addSpacing(18)
+  for key,label in (("chat","대화"),("goals","목표"),("explore","탐색"),("activity","활동"),("archive","보관함"),("agent","내 에이전트")):
+   button=QPushButton(label); button.setObjectName("Nav"); button.setCheckable(True); button.setChecked(key=="chat")
+   button.clicked.connect(lambda _=False,k=key:self._show_section(k)); side.addWidget(button)
+   if key=="chat": self.nav_chat=button
+  side.addStretch(1)
+  self.side_status=QLabel("로컬 에이전트"); self.side_status.setObjectName("Muted"); side.addWidget(self.side_status)
+  for key,title,subtitle in (
+   ("goals","목표","한 번의 요청이 아니라 계속 추적할 결과를 관리합니다."),
+   ("explore","탐색","현재 저장된 할 일과 예약에서 이어서 맡길 일을 찾습니다."),
+   ("activity","활동","실행 중이거나 완료·중단된 작업 기록입니다."),
+   ("archive","보관함","에이전트가 작업 폴더에 만든 파일입니다."),
+   ("agent","내 에이전트","모델, 로컬 데이터, 기억을 관리합니다.")
+  ):
+   self._create_section(key,title,subtitle)
+  central=QWidget(); shell=QHBoxLayout(central); shell.setContentsMargins(0,0,0,0); shell.setSpacing(0)
+  shell.addWidget(self.sidebar); shell.addWidget(self.pages,1); self.setCentralWidget(central)
   self._load_model(); self._render_history(); self.input.setFocus()
   self.tray=None; self.quitting=False
   if QSystemTrayIcon.isSystemTrayAvailable():  # 창을 닫아도 남아서 예약을 알린다
@@ -78,6 +97,92 @@ class MainWindow(QMainWindow):
   self.clock=QTimer(self); self.clock.timeout.connect(self._check_reminders); self.clock.start(15000); QTimer.singleShot(1000,self._check_reminders)
   if self.selected_model: QTimer.singleShot(0,self._start_engine)  # 지난 모델은 알아서 켠다
   else: self.status.setText("먼저 오른쪽 위 '모델 선택'에서 모델을 받아 주세요.")
+ def _create_section(self,key,title,subtitle):
+  page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(28,26,28,24); layout.setSpacing(14)
+  heading=QLabel(title); heading.setObjectName("Title"); layout.addWidget(heading)
+  description=QLabel(subtitle); description.setObjectName("Muted"); layout.addWidget(description)
+  if key=="goals":
+   listing=QListWidget(); listing.setObjectName("PanelList"); layout.addWidget(listing,1); self.section_lists[key]=listing
+   actions=QHBoxLayout(); add=self._button("새 목표",self._add_goal); add.setObjectName("Primary")
+   run=self._button("선택 목표 맡기기",self._run_goal); remove=self._button("삭제",self._delete_goal)
+   actions.addWidget(add); actions.addWidget(run); actions.addWidget(remove); actions.addStretch(1); layout.addLayout(actions)
+  elif key=="explore":
+   listing=QListWidget(); listing.setObjectName("PanelList"); layout.addWidget(listing,1); self.section_lists[key]=listing
+   row=QHBoxLayout(); row.addWidget(self._button("할 일 전체 정리 맡기기",lambda:self._submit_text("저장된 미완료 할 일과 예약을 확인하고 우선순위를 정리해줘."))); row.addStretch(1); layout.addLayout(row)
+  elif key=="activity":
+   listing=QListWidget(); listing.setObjectName("PanelList"); layout.addWidget(listing,1); self.section_lists[key]=listing
+   layout.addWidget(self._button("새로고침",lambda:self._refresh_section("activity")))
+  elif key=="archive":
+   listing=QListWidget(); listing.setObjectName("PanelList"); layout.addWidget(listing,1); self.section_lists[key]=listing
+   row=QHBoxLayout(); row.addWidget(self._button("작업 폴더 열기",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(WORKSPACE))))); row.addStretch(1); layout.addLayout(row)
+  elif key=="agent":
+   info=QLabel(); info.setObjectName("AgentInfo"); info.setWordWrap(True); layout.addWidget(info); self.agent_info=info
+   listing=QListWidget(); listing.setObjectName("PanelList"); layout.addWidget(listing,1); self.section_lists[key]=listing
+   layout.addWidget(self._button("기억 새로고침",lambda:self._refresh_section("agent")))
+  self.pages.addWidget(page)
+
+ def _show_section(self,key):
+  keys=("chat","goals","explore","activity","archive","agent")
+  index=keys.index(key)
+  self.pages.setCurrentIndex(index)
+  for button in self.sidebar.findChildren(QPushButton,"Nav"):
+   button.setChecked(button.text()=={"chat":"대화","goals":"목표","explore":"탐색","activity":"활동","archive":"보관함","agent":"내 에이전트"}[key])
+  if key!="chat": self._refresh_section(key)
+
+ def _add_goal(self):
+  title,ok=QInputDialog.getText(self,"새 목표","달성하고 싶은 결과를 입력하세요.")
+  if ok and title.strip():
+   details,ok2=QInputDialog.getMultiLineText(self,"목표 설명","완료 조건이나 참고 내용을 적어주세요. (선택)")
+   if ok2: add_goal(title.strip(),details.strip()); self._refresh_section("goals")
+
+ def _run_goal(self):
+  item=self.section_lists["goals"].currentItem()
+  if not item: return
+  goal=get_goal(item.data(Qt.ItemDataRole.UserRole))
+  if goal: self._show_section("chat"); self._submit_text("이 목표를 장기 작업으로 맡아줘. 먼저 현재 상태를 파악하고, 완료 조건을 구체화한 뒤 실제로 할 수 있는 첫 행동부터 진행해줘. 목표: "+goal["title"]+"\n설명: "+goal["details"])
+
+ def _delete_goal(self):
+  item=self.section_lists["goals"].currentItem()
+  if item: delete_goal(item.data(Qt.ItemDataRole.UserRole)); self._refresh_section("goals")
+
+ def _submit_text(self,text):
+  if self.worker and self.worker.isRunning():
+   self.status.setText("현재 모델 요청이 끝난 뒤 새 요청을 보낼 수 있어요."); return
+  self.input.setText(text); self._send()
+
+ def _refresh_section(self,key):
+  listing=self.section_lists.get(key)
+  if not listing: return
+  listing.clear()
+  if key=="goals":
+   for goal in list_goals():
+    item=QListWidgetItem(f"{goal['title']}\n{goal['details'] or '설명 없음'} · {goal['status']} · {goal['updated_at']}")
+    item.setData(Qt.ItemDataRole.UserRole,goal["id"]); listing.addItem(item)
+   if not listing.count(): listing.addItem("아직 등록된 목표가 없습니다. '새 목표'로 원하는 결과를 등록하세요.")
+  elif key=="explore":
+   todos=saved_items("todos"); reminders=saved_items("reminders")
+   pending=[(i,t,d) for i,t,d in todos if not d]
+   for item_id,title,done in pending:
+    row=QListWidgetItem("할 일  ·  "+title); row.setData(Qt.ItemDataRole.UserRole,("todo",item_id)); listing.addItem(row)
+   for item_id,title,done in reminders:
+    row=QListWidgetItem("예약  ·  "+title); row.setData(Qt.ItemDataRole.UserRole,("reminder",item_id)); listing.addItem(row)
+   if not listing.count(): listing.addItem("지금 바로 이어서 맡길 항목이 없습니다.")
+  elif key=="activity":
+   for task in list_tasks():
+    item=QListWidgetItem(f"{task['status']}  ·  {task['prompt']}\n{task['updated_at']}\n{task['result'] or task['error']}")
+    item.setData(Qt.ItemDataRole.UserRole,task["id"]); listing.addItem(item)
+   if not listing.count(): listing.addItem("아직 작업 기록이 없습니다.")
+  elif key=="archive":
+   WORKSPACE.mkdir(parents=True,exist_ok=True)
+   for path in sorted(WORKSPACE.rglob("*")):
+    if path.is_file(): listing.addItem(f"{path.relative_to(WORKSPACE)}  ·  {path.stat().st_size:,} bytes")
+   if not listing.count(): listing.addItem("작업 폴더에 저장된 파일이 없습니다.")
+  elif key=="agent":
+   model=Path(self.selected_model).name if self.selected_model else "선택되지 않음"
+   self.agent_info.setText(f"모델: {model}\n엔진: {'실행 중' if self.engine_ready else '꺼짐'}\n작업 폴더: {WORKSPACE}\n데이터 폴더: {DATA}\n실행 환경: 이 PC에서 앱이 실행 중일 때만 백그라운드 작업 가능")
+   for item_id,content,created in saved_items("memories"):
+    listing.addItem(f"{content}\n{created}")
+
  def check_update(self,manual=False):
   """manual 이 아니면(실행 시) 새 빌드가 있을 때만 알린다."""
   self.update_check=UpdateCheckWorker()

@@ -18,6 +18,13 @@ PALETTES = {
 QSS = """
 QWidget{background:@bg;color:@text;font-size:10.5pt;}
 QLabel,QCheckBox{background:transparent;}
+QFrame#Sidebar{background:@side;border-right:1px solid @border;}
+QLabel#Brand{font-size:12pt;font-weight:700;padding:6px 8px;}
+QPushButton#Nav{background:transparent;text-align:left;padding:11px 14px;border-radius:12px;color:@muted;}
+QPushButton#Nav:checked{background:@accentSoft;color:@text;font-weight:700;}
+QListWidget#PanelList{background:@surface;border:1px solid @border;border-radius:14px;padding:8px;}
+QListWidget#PanelList::item{padding:12px 10px;border-bottom:1px solid @border;}
+QLabel#AgentInfo{background:@surface;border:1px solid @border;border-radius:14px;padding:16px;line-height:1.5;}
 QFrame#Composer{background:@surface;border:1px solid @border;border-radius:26px;}
 QFrame#Composer QLineEdit{background:transparent;border:0;padding:6px 8px;font-size:11pt;}
 QFrame#BubbleUser{background:@userbg;border-radius:18px;}
