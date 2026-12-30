@@ -51,6 +51,10 @@ class ApprovalRequest:
  def __init__(self,description): self.description=description; self.event=threading.Event(); self.approved=False
  def decide(self,approved): self.approved=bool(approved); self.event.set()
 class AgentWorker(QThread):
+ turn=Signal(list)
+ answer=Signal(str)
+ failed=Signal(str)
+ approval_requested=Signal(object)
  def __init__(self,user_text,history):
   super().__init__(); self.user_text=user_text; self.turns=list(history); self.cancel_event=threading.Event()
  def stop(self): self.cancel_event.set()
@@ -86,6 +90,7 @@ class AgentWorker(QThread):
   self.turn.emit(current); self.answer.emit(text)
 
  def _cancelled(self):
+  self.answer.emit("작업을 중지했습니다.")
  def run(self):
   system=system_prompt(); current=[{"role":"user","content":self.user_text}]
   calls=0; denied=set()
