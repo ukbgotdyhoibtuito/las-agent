@@ -51,7 +51,6 @@ class ApprovalRequest:
  def __init__(self,description): self.description=description; self.event=threading.Event(); self.approved=False
  def decide(self,approved): self.approved=bool(approved); self.event.set()
 class AgentWorker(QThread):
- timeline=Signal(dict); approval_requested=Signal(object); answer=Signal(str); failed=Signal(str); turn=Signal(list)
  def __init__(self,user_text,history):
   super().__init__(); self.user_text=user_text; self.turns=list(history); self.cancel_event=threading.Event()
  def stop(self): self.cancel_event.set()
@@ -83,12 +82,10 @@ class AgentWorker(QThread):
   try: return execute_tool(name,args)
   except Exception as exc: return {"error":str(exc)}
  def _finish(self,current,text):
-  self.timeline.emit({"key":"final","text":"최종 답변 생성","state":"done","kind":"final"})
   current.append({"role":"assistant","content":json.dumps({"type":"answer","content":text},ensure_ascii=False)})
   self.turn.emit(current); self.answer.emit(text)
 
  def _cancelled(self):
-  self.timeline.emit({"key":"task-status","text":"작업이 중지되었습니다.","state":"cancelled"})
  def run(self):
   system=system_prompt(); current=[{"role":"user","content":self.user_text}]
   calls=0; denied=set()
@@ -96,10 +93,8 @@ class AgentWorker(QThread):
    for step in range(MAX_STEPS):
     if self.cancel_event.is_set(): self._cancelled(); return
     think_key=f"think{step}"
-    self.timeline.emit({"key":think_key,"text":"작업 결과를 확인하는 중" if step else "요청을 살펴보는 중","state":"running","kind":"thinking"})
     raw=self._completion(fit(system,self.turns,current))
     if self.cancel_event.is_set(): self._cancelled(); return
-    self.timeline.emit({"key":think_key,"text":"모델 판단 완료","state":"done","kind":"thinking"})
     call,text=parse_reply(raw)
     if not call:
      self._finish(current,text or "모델이 빈 응답을 반환했습니다."); return
@@ -108,32 +103,27 @@ class AgentWorker(QThread):
     current.append({"role":"assistant","content":json.dumps(call,ensure_ascii=False)})
     name,args=str(call.get("tool","")),call.get("arguments") or {}
     event={"key":f"tool{calls}","icon":name if name in TOOL_NAMES else "fail","kind":"tool"}
-    self.timeline.emit({**event,"text":friendly(name,args),"detail":detail(args),"state":"running"})
     if name not in TOOL_NAMES or not isinstance(args,dict): tool_result={"error":"없는 도구이거나 arguments 가 객체가 아닙니다."}
     elif requires_approval(name,args):
      signature=name+json.dumps(args,sort_keys=True,ensure_ascii=False)
      if signature in denied: tool_result={"cancelled":True,"message":"이미 거부된 동일 작업입니다. 다시 요청하지 마세요."}
      else:
       approval=ApprovalRequest(approval_description(name,args))
-      self.timeline.emit({**event,"text":friendly(name,args)+" · 승인 대기","detail":detail(args),"state":"waiting"})
       self.approval_requested.emit(approval)
       while not approval.event.wait(.1):
        if self.cancel_event.is_set(): self._cancelled(); return
       if not approval.approved:
        denied.add(signature); tool_result={"cancelled":True,"message":"사용자가 작업을 거부했습니다. 같은 작업을 다시 요청하지 마세요."}
       else:
-       self.timeline.emit({**event,"text":friendly(name,args)+" · 승인됨","detail":detail(args),"state":"running"})
        tool_result=self._run_tool(name,args)
     else: tool_result=self._run_tool(name,args)
     packed=json.dumps(tool_result,ensure_ascii=False)
     state="error" if isinstance(tool_result,dict) and "error" in tool_result else "denied" if isinstance(tool_result,dict) and tool_result.get("cancelled") else "done"
     suffix=" · 오류" if state=="error" else " · 거절됨" if state=="denied" else ""
-    self.timeline.emit({**event,"text":friendly(name,args)+suffix,"detail":detail(args),"state":state})
     if len(packed)>RESULT_LIMIT: tool_result=packed[:RESULT_LIMIT]+"…(길어서 잘림)"
     current.append({"role":"user","content":json.dumps({"type":"tool_result","tool":name,"result":tool_result},ensure_ascii=False)})
    self._finish(current,"작업 단계 한도에 도달했습니다. 남은 작업이 있으면 이어서 요청하세요.")
   except Exception as exc:
    if not self.cancel_event.is_set():
-    self.timeline.emit({"key":"error","text":"작업 중 오류","detail":str(exc)[:500],"state":"error"})
     self.failed.emit(str(exc))
    else: self._cancelled()
