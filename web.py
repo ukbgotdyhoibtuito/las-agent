@@ -3,10 +3,18 @@ from __future__ import annotations
 import html, ipaddress, re, socket, urllib.parse, urllib.request
 
 def _check(url):
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError("http 또는 https 주소만 열 수 있습니다.")
-    if not all(ipaddress.ip_address(i[4][0]).is_global for i in socket.getaddrinfo(parts.hostname, None)):
+    parts = urllib.parse.urlsplit(str(url))
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        raise ValueError("공개 http 또는 https 주소만 열 수 있습니다.")
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        if port not in (80, 443):
+            raise ValueError("일반 웹 포트(80/443)만 열 수 있습니다.")
+        addresses = {ipaddress.ip_address(item[4][0].split("%", 1)[0])
+                     for item in socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)}
+    except (OSError, ValueError) as exc:
+        raise ValueError("웹 주소의 호스트를 확인하지 못했습니다.") from exc
+    if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("내부 네트워크 주소는 열 수 없습니다.")
 
 class _Redirect(urllib.request.HTTPRedirectHandler):
@@ -25,6 +33,9 @@ def _text(fragment):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
 
 def search(query):
+    query = str(query or "").strip()
+    if not query or len(query) > 500:
+        raise ValueError("검색어는 1~500자여야 합니다.")
     page = _get("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query}))
     links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
     notes = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', page, re.S)
@@ -38,4 +49,7 @@ def search(query):
     return {"results": results}
 
 def read(url):
+    url = str(url or "").strip()
+    if len(url) > 2048:
+        raise ValueError("페이지 주소가 너무 깁니다.")
     return {"url": url, "text": _text(_get(url))[:2500]}

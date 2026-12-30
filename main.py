@@ -10,7 +10,7 @@ from download import CATALOG,DownloadWorker,target_path
 from app_icon import draw as draw_logo,make_icon
 from ui import PALETTES,stylesheet
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
-from tools import delete_item,saved_items,take_due
+from tools import delete_item,due_reminders,saved_items,take_due
 from updater import UpdateCheckWorker,UpdateDownloadWorker,can_update,current_build,launch_apply
 
 SETTINGS,HISTORY=DATA/"settings.json",DATA/"history.json"
@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
   super().__init__(); prepare_storage(); self.setWindowTitle("Local AI Studio Agent"); self.resize(980,760)
   self.engine=EngineController(); self.engine.started.connect(self._engine_started); self.engine.failed.connect(self._show_error)
   self.engine.stopped.connect(self._engine_stopped)
-  self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.typing=None; self.scheduled=False
+  self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.typing=None; self.scheduled=False; self.notified_reminders=set(); self.task_status_label=None; self.task_steps_layout=None; self.task_rows={}
   self.history=load_json(HISTORY,[])  # 대화 한 번(턴)마다 메시지 목록 하나
   header=QHBoxLayout(); logo=QLabel(); mark=QPixmap.fromImage(draw_logo(48,PALETTES["light" if QApplication.styleHints().colorScheme()==Qt.ColorScheme.Light else "dark"]["text"])); mark.setDevicePixelRatio(2); logo.setPixmap(mark); header.addWidget(logo); header.addWidget(QLabel("Local AI Studio Agent")); header.addStretch(1)
   self.model_button=self._button("모델 선택",self._pick_model); header.addWidget(self.model_button)
@@ -109,15 +109,25 @@ class MainWindow(QMainWindow):
  def _show(self): self.showNormal(); self.raise_(); self.activateWindow()
  def _quit(self): self.quitting=True; self.close(); QApplication.quit()
  def _check_reminders(self):
-  """예약한 시각이 되면 모델이 직접 그 일을 한다. 모델이 꺼져 있으면 알림만 보낸다."""
+  """예약 시각이 지나면 모델이 준비된 경우에만 실행 대상으로 가져온다."""
   if self.pending or (self.worker and self.worker.isRunning()): return
+  due=due_reminders()
+  if not due: return
+  if not self.engine_ready:
+   for item in due:
+    if item["id"] not in self.notified_reminders:
+     self.notified_reminders.add(item["id"])
+     self._notify("예약한 일이 대기 중이에요. 모델을 켜면 실행합니다: "+item["content"])
+   return
   content=take_due()
   if not content: return
-  self._add_agent("⏰ 예약한 일: "+content); QApplication.alert(self)
-  if self.engine_ready: self.scheduled=True; self._run("[예약된 일] "+content)
-  else: self._notify(content)
+  self.notified_reminders.discard(due[0]["id"])
+  self._add_agent("⏰ 예약 작업을 시작합니다: "+content); QApplication.alert(self)
+  self.scheduled=True
+  self._run("[예약된 일] "+content)
  def _notify(self,text):
   if self.tray: self.tray.showMessage("Local AI Studio Agent",text[:200],make_icon(),15000)
+  else: self.status.setText(text[:200])
  def _render_history(self):
   self._reset_view(); self.column.addStretch(1)
   if not self.history: self._add_agent("안녕하세요! 할 일이나 기억할 것, 파일 작업을 편하게 말해 주세요.")
@@ -181,6 +191,7 @@ class MainWindow(QMainWindow):
  def _engine_started(self):
   self.engine_ready=True; self.status.setText("")
   if self.pending: text,self.pending=self.pending,None; self._run(text)
+  else: QTimer.singleShot(0,self._check_reminders)
  def _engine_stopped(self):
   self.engine_ready=False; self.status.setText("모델이 꺼져 있어요.")
  def _show_error(self,message):
@@ -202,23 +213,76 @@ class MainWindow(QMainWindow):
  def _run(self,text):
   self._show_typing(); self._busy(True)
   self.worker=AgentWorker(text,self.history)
+  self.worker.timeline.connect(self._timeline_event)
   self.worker.turn.connect(self._turn); self.worker.answer.connect(self._answer)
   self.worker.failed.connect(self._agent_error); self.worker.approval_requested.connect(self._approve)
   self.worker.finished.connect(self._finished); self.worker.start()
- def _show_typing(self): self._hide_typing(); self.typing=self._add_agent("입력 중…")
+ def _show_typing(self):
+  self._hide_typing()
+  card=QFrame(); card.setObjectName("TaskCard")
+  outer=QVBoxLayout(card); outer.setContentsMargins(14,12,14,12); outer.setSpacing(8)
+  head=QHBoxLayout(); title=QLabel("작업 진행"); title.setObjectName("TaskTitle")
+  self.task_status_label=QLabel("요청 분석 중"); self.task_status_label.setObjectName("TaskState")
+  head.addWidget(title); head.addStretch(1); head.addWidget(self.task_status_label); outer.addLayout(head)
+  self.task_steps_layout=QVBoxLayout(); self.task_steps_layout.setSpacing(6); outer.addLayout(self.task_steps_layout)
+  self.task_rows={}
+  self.typing=self._bubble("BubbleAgent",card)
+
+ def _set_task_status(self,state):
+  labels={"running":"진행 중","waiting":"승인 필요","done":"완료","error":"오류","denied":"거절됨","cancelled":"중지됨"}
+  if self.task_status_label: self.task_status_label.setText(labels.get(state,state))
+
+ def _timeline_event(self,event):
+  if not isinstance(event,dict): return
+  if event.get("key")=="task-status":
+   self._set_task_status(event.get("state","running")); return
+  if self.task_steps_layout is None: return
+  key=str(event.get("key") or "")
+  if not key: return
+  if key not in self.task_rows:
+   row=QFrame(); row.setObjectName("TaskStep")
+   line=QHBoxLayout(row); line.setContentsMargins(0,2,0,2); line.setSpacing(9)
+   mark=QLabel("…"); mark.setObjectName("TaskMark"); mark.setMinimumWidth(22)
+   body=QVBoxLayout(); body.setSpacing(2)
+   title=QLabel(""); title.setWordWrap(True); title.setObjectName("TaskStepTitle")
+   detail=QLabel(""); detail.setWordWrap(True); detail.setObjectName("TaskDetail")
+   body.addWidget(title); body.addWidget(detail)
+   line.addWidget(mark,0,Qt.AlignmentFlag.AlignTop); line.addLayout(body,1)
+   self.task_steps_layout.addWidget(row); self.task_rows[key]=(mark,title,detail)
+  mark,title,detail=self.task_rows[key]
+  state=str(event.get("state","running"))
+  symbols={"running":"◌","waiting":"Ⅱ","done":"✓","error":"!","denied":"×","cancelled":"—"}
+  mark.setText(symbols.get(state,"·"))
+  title.setText(str(event.get("text","작업 단계"))[:180])
+  detail_text=str(event.get("detail",""))[:500]
+  detail.setText(detail_text); detail.setVisible(bool(detail_text))
+  self._set_task_status(state)
+
+ def _complete_task_card(self,state):
+  self._set_task_status(state)
+  self.typing=None
+  self.task_status_label=None
+  self.task_steps_layout=None
+  self.task_rows={}
+
  def _hide_typing(self):
   if self.typing: self.typing.hide(); self.typing.deleteLater(); self.typing=None
  def _turn(self,turn):
   self.history=(self.history+[turn])[-50:]; save_json(HISTORY,self.history)
  def _answer(self,text):
-  self._hide_typing(); self._add_agent(text)
+  self._complete_task_card("done"); self._add_agent(text)
   if self.scheduled: self._notify(text)
- def _agent_error(self,message): self._hide_typing(); self._add_agent("문제가 생겼어요: "+message)
+ def _agent_error(self,message):
+  self._complete_task_card("error"); self._add_agent("문제가 생겼어요: "+message)
  def _finished(self):
-  self._busy(False); self._hide_typing(); self.scheduled=False
+  if self.typing is not None:
+   cancelled=bool(self.worker and self.worker.cancel_event.is_set())
+   self._complete_task_card("cancelled" if cancelled else "done")
+  self._busy(False); self.scheduled=False
+  QTimer.singleShot(300,self._check_reminders)
  def _approve(self,request):
   """승인은 대화 안의 카드로 묻는다."""
-  QApplication.alert(self); self._hide_typing()
+  QApplication.alert(self)
   if self.scheduled: self._notify("예약한 일을 하려면 허락이 필요해요.")
   card=QWidget(); box=QVBoxLayout(card); box.setContentsMargins(0,0,0,0)
   box.addWidget(self._label("이 작업을 해도 될까요?\n\n"+request.description,False))
@@ -227,7 +291,7 @@ class MainWindow(QMainWindow):
    if request.event.is_set(): return
    request.decide(ok)
    for button in (allow,deny): button.hide()
-   box.addWidget(QLabel("✓ 허용함" if ok else "✕ 거절함")); self._show_typing()
+   box.addWidget(QLabel("✓ 허용함" if ok else "✕ 거절함"))
   allow=self._button("허용",lambda:decide(True)); allow.setObjectName("Primary"); deny=self._button("거절",lambda:decide(False))
   row.addWidget(allow); row.addWidget(deny); row.addStretch(1)
   self._bubble("BubbleAgent",card)

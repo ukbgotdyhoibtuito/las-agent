@@ -125,6 +125,15 @@ def delete_item(table,item_id):
  assert table in ("memories","todos","reminders"); db=_db()
  try: db.execute(f"DELETE FROM {table} WHERE id=?",(item_id,)); db.commit()
  finally: db.close()
+def due_reminders():
+ """실행 시각이 지난 예약을 조회만 한다. 모델이 준비되지 않았으면 소비하지 않는다."""
+ db=_db()
+ try:
+  now=datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+  rows=db.execute("SELECT id,content,due,repeat FROM reminders WHERE done=0 AND due<=? ORDER BY due,id",(now,)).fetchall()
+  return [{"id":r[0],"content":r[1],"when":r[2],"repeat":r[3]} for r in rows]
+ finally: db.close()
+
 def take_due():
  """시각이 된 예약 하나를 꺼낸다. 매일 반복은 다음 날로 넘긴다."""
  db=_db()

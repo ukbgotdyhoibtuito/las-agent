@@ -12,10 +12,11 @@ def friendly(name,args):
  action=str(args.get("action","")) if isinstance(args,dict) else ""
  return {("workspace","list"):"작업 폴더 살펴보기",("workspace","read"):"파일 읽기",("workspace","write"):"파일 저장",
   ("memory","save"):"기억해 두기",("memory","search"):"기억 찾아보기",("todo","list"):"할 일 확인",("todo","add"):"할 일 추가",
-  ("todo","complete"):"할 일 완료 처리"}.get((name,action),"시각 확인" if name=="time" else name)
+  ("todo","complete"):"할 일 완료 처리",("reminder","add"):"예약 등록",("reminder","list"):"예약 확인",
+  ("reminder","cancel"):"예약 취소",("web","search"):"웹 검색",("web","open"):"웹 페이지 읽기"}.get((name,action),"시각 확인" if name=="time" else name)
 def detail(args):
  if not isinstance(args,dict): return ""
- return " · ".join(str(args[k]) for k in ("path","title","content","query") if args.get(k))[:100]
+ return " · ".join(str(args[k]) for k in ("path","title","content","query","url","when","repeat","reminder_id") if args.get(k))[:180]
 def system_prompt():
  lines="\n".join(f'- {t["name"]}: {t["description"]}' for t in TOOL_SPECS)
  return ('도구를 쓰려면 JSON 객체 하나만 출력하세요.\n'
@@ -82,17 +83,23 @@ class AgentWorker(QThread):
   try: return execute_tool(name,args)
   except Exception as exc: return {"error":str(exc)}
  def _finish(self,current,text):
+  self.timeline.emit({"key":"final","text":"최종 답변 생성","state":"done","kind":"final"})
   current.append({"role":"assistant","content":json.dumps({"type":"answer","content":text},ensure_ascii=False)})
   self.turn.emit(current); self.answer.emit(text)
+
+ def _cancelled(self):
+  self.timeline.emit({"key":"task-status","text":"작업이 중지되었습니다.","state":"cancelled"})
  def run(self):
   system=system_prompt(); current=[{"role":"user","content":self.user_text}]
   calls=0; denied=set()
   try:
    for step in range(MAX_STEPS):
-    if self.cancel_event.is_set(): return
-    self.timeline.emit({"key":f"think{step}","text":"작업 결과를 확인하는 중" if step else "요청을 살펴보는 중"})
+    if self.cancel_event.is_set(): self._cancelled(); return
+    think_key=f"think{step}"
+    self.timeline.emit({"key":think_key,"text":"작업 결과를 확인하는 중" if step else "요청을 살펴보는 중","state":"running","kind":"thinking"})
     raw=self._completion(fit(system,self.turns,current))
-    if self.cancel_event.is_set(): return
+    if self.cancel_event.is_set(): self._cancelled(); return
+    self.timeline.emit({"key":think_key,"text":"모델 판단 완료","state":"done","kind":"thinking"})
     call,text=parse_reply(raw)
     if not call:
      self._finish(current,text or "모델이 빈 응답을 반환했습니다."); return
@@ -100,25 +107,33 @@ class AgentWorker(QThread):
     if calls>MAX_TOOL_CALLS: break
     current.append({"role":"assistant","content":json.dumps(call,ensure_ascii=False)})
     name,args=str(call.get("tool","")),call.get("arguments") or {}
-    event={"key":f"tool{calls}","icon":name if name in TOOL_NAMES else "fail"}
-    self.timeline.emit({**event,"text":friendly(name,args),"detail":detail(args)})
+    event={"key":f"tool{calls}","icon":name if name in TOOL_NAMES else "fail","kind":"tool"}
+    self.timeline.emit({**event,"text":friendly(name,args),"detail":detail(args),"state":"running"})
     if name not in TOOL_NAMES or not isinstance(args,dict): tool_result={"error":"없는 도구이거나 arguments 가 객체가 아닙니다."}
     elif requires_approval(name,args):
      signature=name+json.dumps(args,sort_keys=True,ensure_ascii=False)
      if signature in denied: tool_result={"cancelled":True,"message":"이미 거부된 동일 작업입니다. 다시 요청하지 마세요."}
      else:
-      approval=ApprovalRequest(approval_description(name,args)); self.timeline.emit({**event,"text":friendly(name,args)+" · 승인 대기","detail":detail(args)}); self.approval_requested.emit(approval)
+      approval=ApprovalRequest(approval_description(name,args))
+      self.timeline.emit({**event,"text":friendly(name,args)+" · 승인 대기","detail":detail(args),"state":"waiting"})
+      self.approval_requested.emit(approval)
       while not approval.event.wait(.1):
-       if self.cancel_event.is_set(): return
+       if self.cancel_event.is_set(): self._cancelled(); return
       if not approval.approved:
        denied.add(signature); tool_result={"cancelled":True,"message":"사용자가 작업을 거부했습니다. 같은 작업을 다시 요청하지 마세요."}
-      else: tool_result=self._run_tool(name,args)
+      else:
+       self.timeline.emit({**event,"text":friendly(name,args)+" · 승인됨","detail":detail(args),"state":"running"})
+       tool_result=self._run_tool(name,args)
     else: tool_result=self._run_tool(name,args)
     packed=json.dumps(tool_result,ensure_ascii=False)
-    state=" · 오류" if isinstance(tool_result,dict) and "error" in tool_result else " · 거절됨" if isinstance(tool_result,dict) and tool_result.get("cancelled") else ""
-    self.timeline.emit({**event,"text":friendly(name,args)+state,"detail":detail(args)})
+    state="error" if isinstance(tool_result,dict) and "error" in tool_result else "denied" if isinstance(tool_result,dict) and tool_result.get("cancelled") else "done"
+    suffix=" · 오류" if state=="error" else " · 거절됨" if state=="denied" else ""
+    self.timeline.emit({**event,"text":friendly(name,args)+suffix,"detail":detail(args),"state":state})
     if len(packed)>RESULT_LIMIT: tool_result=packed[:RESULT_LIMIT]+"…(길어서 잘림)"
     current.append({"role":"user","content":json.dumps({"type":"tool_result","tool":name,"result":tool_result},ensure_ascii=False)})
    self._finish(current,"작업 단계 한도에 도달했습니다. 남은 작업이 있으면 이어서 요청하세요.")
   except Exception as exc:
-   if not self.cancel_event.is_set(): self.failed.emit(str(exc))
+   if not self.cancel_event.is_set():
+    self.timeline.emit({"key":"error","text":"작업 중 오류","detail":str(exc)[:500],"state":"error"})
+    self.failed.emit(str(exc))
+   else: self._cancelled()

@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import datetime
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import tools
+import web
+from agent import parse_reply
+
+
+class AgentProtocolTests(unittest.TestCase):
+    def test_tool_json_is_parsed(self):
+        call, answer = parse_reply('{"type":"tool","tool":"todo","arguments":{"action":"list"}}')
+        self.assertEqual(call["tool"], "todo")
+        self.assertEqual(call["arguments"]["action"], "list")
+        self.assertEqual(answer, "")
+
+    def test_answer_json_is_parsed(self):
+        call, answer = parse_reply('{"type":"answer","content":"작업을 마쳤습니다."}')
+        self.assertIsNone(call)
+        self.assertEqual(answer, "작업을 마쳤습니다.")
+
+    def test_thinking_block_is_not_exposed(self):
+        call, answer = parse_reply("<think>내부 추론</think>{\\"type\\":\\"answer\\",\\"content\\":\\"완료\\"}")
+        self.assertIsNone(call)
+        self.assertEqual(answer, "완료")
+
+
+class ReminderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.data_patch = patch.object(tools, "DATA", self.root / "data")
+        self.workspace_patch = patch.object(tools, "WORKSPACE", self.root / "workspace")
+        self.data_patch.start()
+        self.workspace_patch.start()
+
+    def tearDown(self):
+        self.workspace_patch.stop()
+        self.data_patch.stop()
+        self.temp.cleanup()
+
+    def _insert_due(self, repeat=""):
+        due = (datetime.datetime.now() - datetime.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M")
+        db = tools._db()
+        try:
+            cursor = db.execute(
+                "INSERT INTO reminders(content,due,repeat) VALUES(?,?,?)",
+                ("테스트 예약", due, repeat),
+            )
+            db.commit()
+            return cursor.lastrowid
+        finally:
+            db.close()
+
+    def test_due_lookup_does_not_consume_reminder(self):
+        reminder_id = self._insert_due()
+        self.assertEqual(tools.due_reminders()[0]["id"], reminder_id)
+        self.assertEqual(tools.due_reminders()[0]["id"], reminder_id)
+        self.assertEqual(tools.take_due(), "테스트 예약")
+        self.assertEqual(tools.due_reminders(), [])
+
+    def test_daily_reminder_moves_to_future(self):
+        self._insert_due("daily")
+        self.assertEqual(tools.take_due(), "테스트 예약")
+        db = tools._db()
+        try:
+            due, done = db.execute("SELECT due,done FROM reminders").fetchone()
+        finally:
+            db.close()
+        self.assertEqual(done, 0)
+        self.assertGreater(datetime.datetime.strptime(due, "%Y-%m-%d %H:%M"), datetime.datetime.now())
+
+    def test_future_reminder_is_not_due(self):
+        future = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+        db = tools._db()
+        try:
+            db.execute("INSERT INTO reminders(content,due) VALUES(?,?)", ("나중 예약", future))
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(tools.due_reminders(), [])
+
+
+class WebValidationTests(unittest.TestCase):
+    def test_non_web_scheme_is_rejected(self):
+        with self.assertRaises(ValueError):
+            web._check("file:///C:/Windows/win.ini")
+
+    def test_search_requires_a_bounded_query(self):
+        with self.assertRaises(ValueError):
+            web.search("")
+        with self.assertRaises(ValueError):
+            web.search("x" * 501)
+
+    def test_page_url_length_is_bounded(self):
+        with self.assertRaises(ValueError):
+            web.read("https://example.com/" + "x" * 2048)
+
+
+if __name__ == "__main__":
+    unittest.main()
