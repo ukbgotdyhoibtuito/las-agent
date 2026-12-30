@@ -1,5 +1,6 @@
 from __future__ import annotations
 import datetime, os, sqlite3
+import task_store
 import web
 from pathlib import Path, PureWindowsPath
 from engine import DATA, WORKSPACE
@@ -12,6 +13,7 @@ TOOL_SPECS=[
  {"name":"todo","description":"할 일 조회/추가/완료. action=list, add 또는 complete. 인수: action, title(add일 때), task_id(complete일 때)."},
  {"name":"time","description":"지금 날짜와 시각 확인. 인수 없음."},
  {"name":"reminder","description":"정한 시각에 스스로 할 일 예약. 그 시각이 되면 content 를 네가 직접 수행해 결과를 알린다. action=add, list 또는 cancel. 인수: action, when('YYYY-MM-DD HH:MM', add일 때), content(add일 때), repeat('daily' 면 매일), reminder_id(cancel일 때). 날짜를 모르면 먼저 time 도구를 쓴다."},
+ {"name":"goal","description":"네가 알아서 계속 진행할 장기 목표. action=add, list 또는 complete. 인수: action, title(add일 때), goal_id(complete일 때)."},
  {"name":"web","description":"인터넷 검색과 페이지 읽기. action=search 또는 open. 인수: action, query(search일 때), url(open일 때)."},
 ]
 TOOL_NAMES={t["name"] for t in TOOL_SPECS}
@@ -39,6 +41,11 @@ def execute_tool(name,args):
  if name=="time": return {"now":datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M (%A) %z")}
  if name not in TOOL_NAMES or not isinstance(args,dict): raise ValueError("알 수 없는 도구 또는 잘못된 인수입니다.")
  action=str(args.get("action",""))
+ if name=="goal":
+  if action=="add": return {"added":True,"id":task_store.add_goal(str(args.get("title","")))}
+  if action=="list": return {"items":[{"id":g["id"],"title":g["title"],"status":g["status"],"progress":g["progress"]} for g in task_store.list_goals()]}
+  if action=="complete": task_store.finish_goal(int(args.get("goal_id"))); return {"completed":True}
+  raise ValueError("goal action은 add, list 또는 complete입니다.")
  if name=="web":
   if action=="search": return web.search(str(args.get("query","")).strip())
   if action=="open": return web.read(str(args.get("url","")).strip())
@@ -106,11 +113,12 @@ def execute_tool(name,args):
  finally: db.close()
 def requires_approval(name,args):
  action=str(args.get("action",""))
- return name=="web" or (name=="workspace" and action=="write") or (name=="memory" and action=="save") or (name=="todo" and action in {"add","complete"}) or (name=="reminder" and action in {"add","cancel"})
+ return name=="web" or (name=="goal" and action in {"add","complete"}) or (name=="workspace" and action=="write") or (name=="memory" and action=="save") or (name=="todo" and action in {"add","complete"}) or (name=="reminder" and action in {"add","cancel"})
 def approval_description(name,args):
  action=str(args.get("action",""))
  if name=="workspace": return f"작업 폴더 파일 쓰기\n대상: {args.get('path','')}\n내용:\n{str(args.get('content',''))}"
  if name=="memory": return f"기억 저장\n내용:\n{args.get('content','')}"
+ if name=="goal": return f"목표 맡기\n{args.get('title','')}" if action=="add" else f"목표 완료\nID: {args.get('goal_id','')}"
  if name=="web": return f"웹 검색\n{args.get('query','')}" if action=="search" else f"웹 페이지 열기\n{args.get('url','')}"
  if name=="reminder": return f"예약 추가{' (매일)' if args.get('repeat')=='daily' else ''}\n{args.get('when','')} · {args.get('content','')}" if action=="add" else f"예약 취소\nID: {args.get('reminder_id','')}"
  if action=="add": return f"할 일 추가\n제목: {args.get('title','')}"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from engine import DATA
 
 
@@ -41,6 +41,10 @@ def _connect():
             created_at TEXT NOT NULL
         )
     """)
+    columns = [c[1] for c in db.execute("PRAGMA table_info(agent_goals)")]
+    for name in ("progress", "last_run"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE agent_goals ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
     db.commit()
     return db
 
@@ -181,3 +185,33 @@ def recent_events(limit: int = 100) -> list[dict]:
         ).fetchall()]
     finally:
         db.close()
+
+
+def _set_goal(goal_id: int, column: str, value: str) -> None:
+    db = _connect()
+    try:
+        db.execute(f"UPDATE agent_goals SET {column}=?, updated_at=? WHERE id=?", (value, _now(), int(goal_id)))
+        db.commit()
+    finally:
+        db.close()
+
+
+def mark_goal_run(goal_id: int) -> None:
+    _set_goal(goal_id, "last_run", _now())
+
+
+def note_goal(goal_id: int, text: str) -> None:
+    _set_goal(goal_id, "progress", " ".join(text.split())[:600])
+
+
+def finish_goal(goal_id: int) -> None:
+    _set_goal(goal_id, "status", "done")
+
+
+def next_goal(hours: int = 3) -> dict | None:
+    """마지막으로 진행한 지 hours 시간이 지난 목표 하나."""
+    limit = (datetime.now().astimezone() - timedelta(hours=hours)).isoformat(timespec="seconds")
+    for goal in list_goals():
+        if goal["status"] == "active" and goal["last_run"] < limit:
+            return goal
+    return None
