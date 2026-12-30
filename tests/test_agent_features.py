@@ -24,7 +24,7 @@ class AgentProtocolTests(unittest.TestCase):
         self.assertEqual(answer, "작업을 마쳤습니다.")
 
     def test_thinking_block_is_not_exposed(self):
-        call, answer = parse_reply("<think>내부 추론</think>{\\"type\\":\\"answer\\",\\"content\\":\\"완료\\"}")
+        call, answer = parse_reply("<think>내부 추론</think>{\"type\":\"answer\",\"content\":\"완료\"}")
         self.assertIsNone(call)
         self.assertEqual(answer, "완료")
 
