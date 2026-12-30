@@ -1,39 +1,50 @@
 from __future__ import annotations
-import http.client, json, socket, threading, urllib.parse
+import http.client, json, re, socket, threading, urllib.parse
 from PySide6.QtCore import QThread, Signal
 from engine import API_BASE
-from tools import TOOL_SPECS, approval_description, execute_tool, requires_approval
+from tools import TOOL_NAMES, TOOL_SPECS, approval_description, execute_tool, requires_approval
 
 MAX_STEPS=8
 MAX_TOOL_CALLS=12
+BUDGET=8000  # 8192 토큰 컨텍스트에서 답변 몫(2048)을 뺀 대략의 글자 수
+RESULT_LIMIT=3000
 def system_prompt():
  lines="\n".join(f'- {t["name"]}: {t["description"]}' for t in TOOL_SPECS)
- return ('응답은 반드시 JSON 객체 하나로 출력하세요.\n'
-  '도구 호출 형식: {"type":"tool","tool":"도구 이름","arguments":{...}}\n'
-  '최종 답변 형식: {"type":"answer","content":"답변"}\n'
-  '도구 호출 뒤 앱이 실행 결과를 전달합니다. 결과를 확인한 뒤 다음 행동 또는 최종 답변을 결정하세요.\n'
-  '등록되지 않은 도구나 action을 만들지 말고 JSON 앞뒤에 설명이나 마크다운을 붙이지 마세요.\n\n'
+ return ('도구를 쓰려면 JSON 객체 하나만 출력하세요.\n'
+  '{"type":"tool","tool":"도구 이름","arguments":{...}}\n'
+  '답변할 때는 아래 형식으로 출력하세요.\n'
+  '{"type":"answer","content":"답변"}\n\n'
   '도구 목록:\n'+lines)
-def parse_response(raw):
- text=raw.strip()
- if not text.startswith("{"): raise ValueError("모델 응답이 JSON 객체로 시작하지 않습니다.")
- try: value,end=json.JSONDecoder().raw_decode(text)
- except json.JSONDecodeError as exc: raise ValueError(f"모델 JSON 응답 해석 실패: {exc}") from exc
- if text[end:].strip(): raise ValueError("JSON 객체 뒤에 추가 텍스트가 있습니다.")
- if not isinstance(value,dict): raise ValueError("모델 응답은 JSON 객체여야 합니다.")
- if value.get("type")=="tool":
-  if not isinstance(value.get("tool"),str) or not isinstance(value.get("arguments"),dict): raise ValueError("도구 호출에는 tool 문자열과 arguments 객체가 필요합니다.")
- elif value.get("type")=="answer":
-  if not isinstance(value.get("content"),str): raise ValueError("최종 답변 content는 문자열이어야 합니다.")
- else: raise ValueError('type은 "tool" 또는 "answer"여야 합니다.')
- return value
+def parse_reply(content):
+ """(도구 호출, 답변 글). 모든 모델에 같은 방식: 도구 JSON 을 찾고, 없으면 글이 답변이다."""
+ text=re.sub(r"<think>.*?</think>","",content,flags=re.S).strip(); decoder=json.JSONDecoder(strict=False)
+ for match in re.finditer(r"\{",text):
+  try: value,_=decoder.raw_decode(text[match.start():])
+  except ValueError: continue
+  if not isinstance(value,dict): continue
+  if value.get("type")=="tool": return value,""
+  if value.get("type")=="answer" and isinstance(value.get("content"),str): return None,value["content"]
+ return None,text
+def fit(system,turns,current):
+ """예산을 넘으면 오래된 대화부터 빼고, 그래도 넘으면 이번 턴의 옛 도구 결과를 줄인다."""
+ size=lambda items:sum(len(m["content"]) for m in items)
+ current=[dict(m) for m in current]
+ for message in current[1:-1]:
+  if len(system)+size(current)<=BUDGET: break
+  if message["role"]=="user" and len(message["content"])>300: message["content"]=message["content"][:300]+"…(생략)"
+ kept=[]; used=len(system)+size(current)
+ for turn in reversed(turns):
+  used+=size(turn)
+  if used>BUDGET: break
+  kept=turn+kept
+ return [{"role":"system","content":system}]+kept+current
 class ApprovalRequest:
  def __init__(self,description): self.description=description; self.event=threading.Event(); self.approved=False
  def decide(self,approved): self.approved=bool(approved); self.event.set()
 class AgentWorker(QThread):
- timeline=Signal(str); approval_requested=Signal(object); answer=Signal(str); failed=Signal(str)
+ timeline=Signal(str); approval_requested=Signal(object); answer=Signal(str); failed=Signal(str); turn=Signal(list)
  def __init__(self,user_text,history):
-  super().__init__(); self.user_text=user_text; self.history=list(history); self.cancel_event=threading.Event()
+  super().__init__(); self.user_text=user_text; self.turns=list(history); self.cancel_event=threading.Event()
  def stop(self): self.cancel_event.set()
  def _completion(self,messages):
   parsed=urllib.parse.urlsplit(API_BASE); conn=http.client.HTTPConnection(parsed.hostname,parsed.port,timeout=240)
@@ -62,25 +73,29 @@ class AgentWorker(QThread):
  def _run_tool(self,name,args):
   try: return execute_tool(name,args)
   except Exception as exc: return {"error":str(exc)}
+ def _finish(self,current,text):
+  current.append({"role":"assistant","content":json.dumps({"type":"answer","content":text},ensure_ascii=False)})
+  self.turn.emit(current); self.answer.emit(text)
  def run(self):
-  messages=[{"role":"system","content":system_prompt()}]+self.history[-16:]+[{"role":"user","content":self.user_text}]
+  system=system_prompt(); current=[{"role":"user","content":self.user_text}]
   calls=0; denied=set()
   try:
    for step in range(MAX_STEPS):
     if self.cancel_event.is_set(): self.timeline.emit("중지됨"); return
     self.timeline.emit(f"모델 판단 · {step+1}/{MAX_STEPS}")
-    raw=self._completion(messages)
+    raw=self._completion(fit(system,self.turns,current))
     if self.cancel_event.is_set(): self.timeline.emit("중지됨"); return
-    result=parse_response(raw); messages.append({"role":"assistant","content":raw})
-    if result["type"]=="answer":
-     self.answer.emit(result["content"]); self.timeline.emit("최종 답변 완료"); return
+    call,text=parse_reply(raw)
+    if not call:
+     self._finish(current,text or "모델이 빈 응답을 반환했습니다."); self.timeline.emit("최종 답변 완료"); return
     calls+=1
-    if calls>MAX_TOOL_CALLS: raise RuntimeError("도구 호출 한도에 도달했습니다.")
-    name,args=result["tool"],result["arguments"]
+    if calls>MAX_TOOL_CALLS: break
+    current.append({"role":"assistant","content":json.dumps(call,ensure_ascii=False)})
+    name,args=str(call.get("tool","")),call.get("arguments") or {}
     self.timeline.emit(f"도구 요청 · {name} · {json.dumps(args,ensure_ascii=False)[:300]}")
-    if name not in {"workspace","memory","todo"}: raise ValueError(f"등록되지 않은 도구: {name}")
-    signature=name+json.dumps(args,sort_keys=True,ensure_ascii=False)
-    if requires_approval(name,args):
+    if name not in TOOL_NAMES or not isinstance(args,dict): tool_result={"error":"없는 도구이거나 arguments 가 객체가 아닙니다."}
+    elif requires_approval(name,args):
+     signature=name+json.dumps(args,sort_keys=True,ensure_ascii=False)
      if signature in denied: tool_result={"cancelled":True,"message":"이미 거부된 동일 작업입니다. 다시 요청하지 마세요."}
      else:
       approval=ApprovalRequest(approval_description(name,args)); self.timeline.emit("사용자 승인 대기"); self.approval_requested.emit(approval)
@@ -90,9 +105,11 @@ class AgentWorker(QThread):
        denied.add(signature); tool_result={"cancelled":True,"message":"사용자가 작업을 거부했습니다. 같은 작업을 다시 요청하지 마세요."}
       else: tool_result=self._run_tool(name,args)
     else: tool_result=self._run_tool(name,args)
-    self.timeline.emit(f"도구 결과 확인 · {name} · {json.dumps(tool_result,ensure_ascii=False)[:500]}")
-    messages.append({"role":"user","content":json.dumps({"type":"tool_result","tool":name,"result":tool_result},ensure_ascii=False)})
-   self.answer.emit("최대 작업 단계에 도달했습니다. 남은 작업이 있으면 이어서 요청하세요.")
+    packed=json.dumps(tool_result,ensure_ascii=False)
+    self.timeline.emit(f"도구 결과 확인 · {name} · {packed[:500]}")
+    if len(packed)>RESULT_LIMIT: tool_result=packed[:RESULT_LIMIT]+"…(길어서 잘림)"
+    current.append({"role":"user","content":json.dumps({"type":"tool_result","tool":name,"result":tool_result},ensure_ascii=False)})
+   self._finish(current,"작업 단계 한도에 도달했습니다. 남은 작업이 있으면 이어서 요청하세요.")
   except Exception as exc:
    if self.cancel_event.is_set(): self.timeline.emit("중지됨")
    else: self.failed.emit(str(exc))

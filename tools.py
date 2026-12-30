@@ -1,15 +1,17 @@
 from __future__ import annotations
-import os, sqlite3
+import datetime, os, sqlite3
 from pathlib import Path, PureWindowsPath
 from engine import DATA, WORKSPACE
 
 MAX_BYTES=512*1024
 EXTENSIONS={".txt",".md",".rst",".py",".js",".ts",".tsx",".jsx",".html",".css",".json",".yaml",".yml",".toml",".ini",".cfg",".csv",".xml",".sql",".bat",".cmd",".ps1",".sh",".log"}
 TOOL_SPECS=[
- {"name":"workspace","description":"작업 폴더 UTF-8 텍스트 파일 읽기/쓰기. action=read 또는 write. 인수: action, path, content(write일 때)."},
+ {"name":"workspace","description":"작업 폴더 UTF-8 텍스트 파일 목록/읽기/쓰기. action=list, read 또는 write. 인수: action, path(read·write일 때), content(write일 때)."},
  {"name":"memory","description":"기억 저장/조회. action=save 또는 search. 인수: action, content(save일 때), query(search일 때)."},
  {"name":"todo","description":"할 일 조회/추가/완료. action=list, add 또는 complete. 인수: action, title(add일 때), task_id(complete일 때)."},
+ {"name":"time","description":"지금 날짜와 시각 확인. 인수 없음."},
 ]
+TOOL_NAMES={t["name"] for t in TOOL_SPECS}
 def _db():
  DATA.mkdir(parents=True,exist_ok=True); db=sqlite3.connect(DATA/"agent.sqlite3",timeout=10)
  db.execute("CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY,content TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -28,8 +30,13 @@ def _safe_path(raw):
  if target.suffix.lower() not in EXTENSIONS: raise ValueError("지원되는 텍스트 파일 확장자만 사용할 수 있습니다.")
  return target
 def execute_tool(name,args):
- if name not in {"workspace","memory","todo"} or not isinstance(args,dict): raise ValueError("알 수 없는 도구 또는 잘못된 인수입니다.")
+ if name=="time": return {"now":datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M (%A) %z")}
+ if name not in TOOL_NAMES or not isinstance(args,dict): raise ValueError("알 수 없는 도구 또는 잘못된 인수입니다.")
  action=str(args.get("action",""))
+ if name=="workspace" and action=="list":
+  WORKSPACE.mkdir(parents=True,exist_ok=True)
+  files=sorted(p.relative_to(WORKSPACE).as_posix() for p in WORKSPACE.rglob("*") if p.is_file())
+  return {"files":files[:200],"total":len(files)}
  if name=="workspace":
   path=_safe_path(args.get("path",""))
   if action=="read":
@@ -43,7 +50,7 @@ def execute_tool(name,args):
    path.parent.mkdir(parents=True,exist_ok=True); temp=path.with_name(path.name+".agent-tmp")
    temp.write_text(content,encoding="utf-8",newline="\n"); os.replace(temp,path)
    return {"written":path.relative_to(WORKSPACE.resolve()).as_posix(),"bytes":path.stat().st_size}
-  raise ValueError("workspace action은 read 또는 write입니다.")
+  raise ValueError("workspace action은 list, read 또는 write입니다.")
  db=_db()
  try:
   if name=="memory":
@@ -74,7 +81,17 @@ def requires_approval(name,args):
  return (name=="workspace" and action=="write") or (name=="memory" and action=="save") or (name=="todo" and action in {"add","complete"})
 def approval_description(name,args):
  action=str(args.get("action",""))
- if name=="workspace": return f"작업 폴더 파일 쓰기\n대상: {args.get('path','')}\n내용:\n{str(args.get('content',''))[:1200]}"
- if name=="memory": return f"기억 저장\n내용:\n{str(args.get('content',''))[:1200]}"
+ if name=="workspace": return f"작업 폴더 파일 쓰기\n대상: {args.get('path','')}\n내용:\n{str(args.get('content',''))}"
+ if name=="memory": return f"기억 저장\n내용:\n{args.get('content','')}"
  if action=="add": return f"할 일 추가\n제목: {args.get('title','')}"
  return f"할 일 완료 처리\nID: {args.get('task_id','')}"
+
+def saved_items(table):
+ column={"memories":"content","todos":"title"}[table]; extra="done" if table=="todos" else "0"
+ db=_db()
+ try: return db.execute(f"SELECT id,{column},{extra} FROM {table} ORDER BY id DESC").fetchall()
+ finally: db.close()
+def delete_item(table,item_id):
+ assert table in ("memories","todos"); db=_db()
+ try: db.execute(f"DELETE FROM {table} WHERE id=?",(item_id,)); db.commit()
+ finally: db.close()

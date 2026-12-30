@@ -47,13 +47,13 @@ class MainWindow(QMainWindow):
   if not self.engine_ready:
    QMessageBox.information(self,"모델 필요","먼저 GGUF 모델을 선택하고 실행하세요."); return
   self.input.clear(); self.chat.appendPlainText("나: "+text); self._timeline("새 태스크 시작")
-  self.send_button.setEnabled(False); self.history.append({"role":"user","content":text})
-  self.worker=AgentWorker(text,self.history[:-1])
-  self.worker.timeline.connect(self._timeline); self.worker.answer.connect(self._answer); self.worker.failed.connect(self._agent_error)
+  self.send_button.setEnabled(False);
+  self.worker=AgentWorker(text,self.history)
+  self.worker.timeline.connect(self._timeline); self.worker.turn.connect(self.history.append); self.worker.answer.connect(self._answer); self.worker.failed.connect(self._agent_error)
   self.worker.approval_requested.connect(self._approve); self.worker.finished.connect(lambda:self.send_button.setEnabled(True))
   self.worker.start()
  def _answer(self,text):
-  self.chat.appendPlainText("Agent: "+text); self.history.append({"role":"assistant","content":text}); self.history=self.history[-24:]
+  self.chat.appendPlainText("Agent: "+text)
  def _agent_error(self,message):
   self._timeline("오류 · "+message); self.chat.appendPlainText("Agent 오류: "+message)
  def _approve(self,request):

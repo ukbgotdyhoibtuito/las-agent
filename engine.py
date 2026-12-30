@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, subprocess, sys, time, urllib.request
+import os, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Signal
 
@@ -33,9 +33,15 @@ def bundled_server():
 
 class ReadyWorker(QThread):
     ready = Signal(); failed = Signal(str)
+    def __init__(self, process):
+        super().__init__(); self.process = process
     def run(self):
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline and not self.isInterruptionRequested():
+            if self.process.poll() is not None:
+                if not self.isInterruptionRequested():
+                    self.failed.emit("llama-server가 바로 종료됐습니다. 모델 파일이나 메모리를 확인하세요 (data/logs/engine.log).")
+                return
             try:
                 with urllib.request.urlopen(API_BASE + "/health", timeout=1) as r:
                     if r.status == 200: self.ready.emit(); return
@@ -48,18 +54,21 @@ class EngineController(QObject):
     def __init__(self):
         super().__init__(); self.process = None; self.ready_worker = None; self.log_handle = None
     def start(self, model_path):
-        if self.process and self.process.poll() is None: return
+        self.stop()  # 다른 모델로 바꿔 실행할 수 있게 먼저 끈다
         try:
             prepare_storage(); model = Path(model_path).resolve()
             if not model.is_file() or model.suffix.lower() != ".gguf": raise ValueError("유효한 GGUF 파일을 선택하세요.")
             server = bundled_server()
+            with socket.socket() as probe:
+                if probe.connect_ex((HOST, PORT)) == 0:
+                    raise RuntimeError(f"{PORT} 포트를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄고 다시 실행하세요.")
             if self.log_handle: self.log_handle.close()
             self.log_handle = (DATA/"logs"/"engine.log").open("a",encoding="utf-8")
             self.process = subprocess.Popen([str(server),"--model",str(model),"--host",HOST,"--port",str(PORT),
                 "--ctx-size","8192","--n-predict","2048"], cwd=str(APP_ROOT), env=runtime_environment(),
                 stdin=subprocess.DEVNULL, stdout=self.log_handle, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-            self.ready_worker = ReadyWorker(); self.ready_worker.ready.connect(self.started.emit)
+            self.ready_worker = ReadyWorker(self.process); self.ready_worker.ready.connect(self.started.emit)
             self.ready_worker.failed.connect(self.failed.emit); self.ready_worker.start()
         except Exception as exc: self.failed.emit(str(exc))
     def stop(self):
