@@ -37,13 +37,6 @@ QPushButton#TaskHead{background:transparent;text-align:left;color:@muted;padding
 QLabel#Muted,QLabel#TaskTarget{color:@muted;}
 QLabel#Title{font-size:19pt;font-weight:700;}
 QFrame#TaskLine{background:@border;}
-QFrame#TaskCard{background:@surface;border:1px solid @border;border-radius:16px;}
-QFrame#TaskStep{background:transparent;}
-QLabel#TaskTitle{font-weight:650;}
-QLabel#TaskState{color:@muted;font-size:9pt;}
-QLabel#TaskMark{color:@accent;font-size:11pt;font-weight:700;}
-QLabel#TaskStepTitle{font-weight:550;}
-QLabel#TaskDetail{color:@muted;font-size:9pt;}
 QScrollArea{border:0;}
 QScrollBar:vertical{background:transparent;width:10px;}
 QScrollBar::handle:vertical{background:@border;border-radius:4px;min-height:32px;}
