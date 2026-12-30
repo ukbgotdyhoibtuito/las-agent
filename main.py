@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QHBoxLayout,QLab
 from agent import AgentWorker
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
 from tools import delete_item,saved_items
+from updater import UpdateCheckWorker,UpdateDownloadWorker,can_update,current_build,launch_apply
 
 SETTINGS,HISTORY=DATA/"settings.json",DATA/"history.json"
 
@@ -48,6 +49,8 @@ class MainWindow(QMainWindow):
   tools_row.addWidget(self._button("기억 · 할 일",lambda:SavedDialog(self).exec()))
   tools_row.addWidget(self._button("작업 폴더 열기",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(WORKSPACE)))))
   tools_row.addStretch(1)
+  build=current_build(); tools_row.addWidget(QLabel(f"빌드 {build}" if build else "개발 버전"))
+  self.update_button=self._button("업데이트 확인",lambda:self.check_update(True)); self.update_button.setEnabled(can_update()); tools_row.addWidget(self.update_button)
   splitter=QSplitter(Qt.Orientation.Vertical); self.chat=QPlainTextEdit(); self.chat.setReadOnly(True)
   self.chat.setPlaceholderText("예: 할 일에 '우유 사기' 추가해줘 / 내 이름은 민수야, 기억해 / 작업 폴더에 memo.txt 만들어줘")
   self.timeline=QPlainTextEdit(); self.timeline.setReadOnly(True); self.timeline.setMaximumBlockCount(500); self.timeline.setPlaceholderText("진행 타임라인")
@@ -59,6 +62,32 @@ class MainWindow(QMainWindow):
   root=QVBoxLayout(); root.addLayout(row); root.addLayout(tools_row); root.addWidget(splitter,1); root.addLayout(input_row); root.addWidget(self.status)
   self.root=root; central=QWidget(); central.setLayout(root); self.setCentralWidget(central)
   self._load_model(); self._render_history()
+ def check_update(self,manual=False):
+  """manual 이 아니면(실행 시) 새 빌드가 있을 때만 알린다."""
+  self.update_button.setEnabled(False); self.update_check=UpdateCheckWorker()
+  self.update_check.completed.connect(lambda ok,message,release:self._update_checked(manual,ok,message,release))
+  self.update_check.start()
+ def _update_checked(self,manual,ok,message,release):
+  self.update_button.setEnabled(True)
+  if not ok:
+   if manual: self.status.setText(message)
+   return
+  if release["build"]<=current_build():
+   if manual: self.status.setText("이미 최신 버전이에요.")
+   return
+  box=QMessageBox(QMessageBox.Icon.Question,"업데이트",f"새 빌드 {release['build']} ({release['size']/1024**2:.0f}MB)가 있어요. 대화와 데이터는 유지됩니다.",parent=self)
+  now=box.addButton("지금 업데이트",QMessageBox.ButtonRole.AcceptRole); box.addButton("나중에",QMessageBox.ButtonRole.RejectRole); box.exec()
+  if box.clickedButton() is not now: return
+  self.update_button.setEnabled(False); self.update_download=UpdateDownloadWorker(release)
+  self.update_download.progress.connect(lambda percent:self.status.setText(f"업데이트 받는 중… {percent}%"))
+  self.update_download.completed.connect(self._update_downloaded); self.update_download.start()
+ def _update_downloaded(self,ok,message):
+  self.update_button.setEnabled(True)
+  if not ok: self.status.setText(message); return
+  try: launch_apply()
+  except OSError as exc: self.status.setText(f"업데이트를 시작하지 못했습니다: {exc}"); return
+  self.update_download.wait(3000)
+  if self.close(): QApplication.quit()
  def _button(self,text,action):
   button=QPushButton(text); button.clicked.connect(lambda _=False:action()); return button
  def _render_history(self):
@@ -121,5 +150,7 @@ class MainWindow(QMainWindow):
 
 def main():
  app=QApplication(sys.argv); app.setApplicationName("Local AI Studio Agent")
- window=MainWindow(); window.show(); return app.exec()
+ window=MainWindow(); window.show()
+ if can_update(): QTimer.singleShot(2000,window.check_update)
+ return app.exec()
 if __name__=="__main__": raise SystemExit(main())
