@@ -1,16 +1,16 @@
 from __future__ import annotations
 import json, os, sys
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QLockFile, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QFrame,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,
- QMainWindow,QMenu,QMessageBox,QPushButton,QPlainTextEdit,QScrollArea,QTabWidget,QVBoxLayout,QWidget)
+ QMainWindow,QMenu,QMessageBox,QPushButton,QSystemTrayIcon,QScrollArea,QTabWidget,QVBoxLayout,QWidget)
 from agent import AgentWorker
 from download import CATALOG,DownloadWorker,target_path
 from app_icon import draw as draw_logo,make_icon
 from ui import PALETTES,stylesheet
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
-from tools import delete_item,saved_items
+from tools import delete_item,saved_items,take_due
 from updater import UpdateCheckWorker,UpdateDownloadWorker,can_update,current_build,launch_apply
 
 SETTINGS,HISTORY=DATA/"settings.json",DATA/"history.json"
@@ -24,9 +24,9 @@ def save_json(path,value):
 class SavedDialog(QDialog):
  """모델이 저장한 기억과 할 일을 보고 지운다."""
  def __init__(self,parent):
-  super().__init__(parent); self.setWindowTitle("기억 · 할 일"); self.resize(560,420)
+  super().__init__(parent); self.setWindowTitle("할 일 · 예약 · 기억"); self.resize(560,420)
   tabs=QTabWidget(); box=QVBoxLayout(self); box.addWidget(tabs)
-  for table,title in (("memories","기억"),("todos","할 일")):
+  for table,title in (("memories","기억"),("todos","할 일"),("reminders","예약")):
    page=QWidget(); layout=QVBoxLayout(page); items=QListWidget(); items.setWordWrap(True)
    for item_id,text,done in saved_items(table):
     item=QListWidgetItem(("✓ " if done else "")+text); item.setData(Qt.ItemDataRole.UserRole,item_id); items.addItem(item)
@@ -48,7 +48,7 @@ class MainWindow(QMainWindow):
   self.history=load_json(HISTORY,[])  # 대화 한 번(턴)마다 메시지 목록 하나
   header=QHBoxLayout(); logo=QLabel(); mark=QPixmap.fromImage(draw_logo(48,PALETTES["light" if QApplication.styleHints().colorScheme()==Qt.ColorScheme.Light else "dark"]["text"])); mark.setDevicePixelRatio(2); logo.setPixmap(mark); header.addWidget(logo); header.addWidget(QLabel("Local AI Studio Agent")); header.addStretch(1)
   self.model_button=self._button("모델 선택",self._pick_model); header.addWidget(self.model_button)
-  header.addWidget(self._button("할 일 · 기억",lambda:SavedDialog(self).exec()))
+  header.addWidget(self._button("할 일 · 예약 · 기억",lambda:SavedDialog(self).exec()))
   more=QPushButton("⋯"); menu=QMenu(self); more.setMenu(menu); header.addWidget(more)
   menu.addAction("대화 지우기",self._clear_chat)
   menu.addAction("작업 폴더 열기",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(WORKSPACE))))
@@ -67,6 +67,13 @@ class MainWindow(QMainWindow):
   root=QVBoxLayout(); root.setContentsMargins(18,12,18,10); root.addLayout(header); root.addWidget(self.scroll,1); root.addLayout(low)
   central=QWidget(); central.setLayout(root); self.setCentralWidget(central)
   self._load_model(); self._render_history(); self.input.setFocus()
+  self.tray=None; self.quitting=False
+  if QSystemTrayIcon.isSystemTrayAvailable():  # 창을 닫아도 남아서 예약을 알린다
+   self.tray=QSystemTrayIcon(make_icon(),self); tray_menu=QMenu(self)
+   tray_menu.addAction("열기",self._show); tray_menu.addAction("종료",self._quit); self.tray.setContextMenu(tray_menu)
+   self.tray.activated.connect(lambda reason:reason==QSystemTrayIcon.ActivationReason.Trigger and self._show())
+   self.tray.messageClicked.connect(self._show); self.tray.show()
+  self.clock=QTimer(self); self.clock.timeout.connect(self._check_reminders); self.clock.start(15000); QTimer.singleShot(1000,self._check_reminders)
   if self.selected_model: QTimer.singleShot(0,self._start_engine)  # 지난 모델은 알아서 켠다
   else: self.status.setText("먼저 오른쪽 위 '모델 선택'에서 모델을 받아 주세요.")
  def check_update(self,manual=False):
@@ -92,18 +99,30 @@ class MainWindow(QMainWindow):
   try: launch_apply()
   except OSError as exc: self.status.setText(f"업데이트를 시작하지 못했습니다: {exc}"); return
   self.update_download.wait(3000)
-  if self.close(): QApplication.quit()
+  self._quit()
  def _button(self,text,action):
   button=QPushButton(text); button.clicked.connect(lambda _=False:action()); return button
  def _reset_view(self):
   page=QWidget(); outer=QHBoxLayout(page); column=QWidget(); column.setMaximumWidth(760)
   self.column=QVBoxLayout(column); self.column.setSpacing(14); outer.addStretch(1); outer.addWidget(column,100); outer.addStretch(1)
   self.welcome=None; self.scroll.setWidget(page)
+ def _show(self): self.showNormal(); self.raise_(); self.activateWindow()
+ def _quit(self): self.quitting=True; self.close(); QApplication.quit()
+ def _check_reminders(self):
+  if self.worker and self.worker.isRunning(): return  # 대화 중이면 끝난 뒤에 알린다
+  for content in take_due():
+   text="⏰ 알려 드릴 시간이에요: "+content
+   self._add_agent(text)
+   self._turn([{"role":"user","content":json.dumps({"type":"reminder","content":content},ensure_ascii=False)},
+    {"role":"assistant","content":json.dumps({"type":"answer","content":text},ensure_ascii=False)}])
+   if self.tray: self.tray.showMessage("Local AI Studio Agent",content,make_icon(),15000)
+   QApplication.alert(self)
  def _render_history(self):
   self._reset_view(); self.column.addStretch(1)
   if not self.history: self._add_agent("안녕하세요! 할 일이나 기억할 것, 파일 작업을 편하게 말해 주세요.")
   for turn in self.history:
-   self._add_user(turn[0]["content"]); self._add_agent(json.loads(turn[-1]["content"])["content"])
+   if not turn[0]["content"].startswith('{"type": "reminder"'): self._add_user(turn[0]["content"])
+   self._add_agent(json.loads(turn[-1]["content"])["content"])
  def _append(self,widget): self.column.addWidget(widget)
  def _bubble(self,name,widget,right=False):
   row=QWidget(); line=QHBoxLayout(row); line.setContentsMargins(0,0,0,0)
@@ -211,6 +230,7 @@ class MainWindow(QMainWindow):
  def _stop_agent(self):
   if self.worker and self.worker.isRunning(): self.worker.stop()
  def closeEvent(self,event):
+  if self.tray and not self.quitting: event.ignore(); self.hide(); return
   if self.download and self.download.isRunning(): self.download.requestInterruption(); self.download.wait(3000)
   if self.worker and self.worker.isRunning(): self.worker.stop(); self.worker.wait(1500)
   self.engine.stop(); event.accept()
@@ -219,7 +239,11 @@ def main():
  app=QApplication(sys.argv); app.setApplicationName("Local AI Studio Agent")
  dark=app.styleHints().colorScheme()!=Qt.ColorScheme.Light; app.setStyleSheet(stylesheet(dark))
  app.setWindowIcon(make_icon())
+ prepare_storage(); lock=QLockFile(str(DATA/"app.lock"))
+ if not lock.tryLock(100):
+  QMessageBox.information(None,"Local AI Studio Agent","이미 실행 중이에요. 작업 표시줄 오른쪽 아이콘에서 열어 주세요."); return 0
  window=MainWindow(); window.show()
+ if window.tray: app.setQuitOnLastWindowClosed(False)
  if can_update(): QTimer.singleShot(2000,window.check_update)
  return app.exec()
 if __name__=="__main__": raise SystemExit(main())
