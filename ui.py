@@ -2,9 +2,9 @@
 from __future__ import annotations
 PALETTES = {
     "dark": dict(
-        bg="#171717", side="#1b1b1b", surface="#242424", surface2="#222222", hover="#303030",
-        border="#303030", text="#f3f3f3", muted="#a0a0a0", accent="#087cf0", accentHover="#1688fa",
-        accentDis="#315f91", accentSoft="rgba(8,124,240,0.16)", onAccent="#ffffff", userbg="#087cf0",
+        bg="#121316", side="#1a1c20", surface="#1a1c20", surface2="#202227", hover="#292c32",
+        border="#2a2d33", text="#e8e9ec", muted="#9096a0", accent="#4d6ff0", accentHover="#6683f4",
+        accentDis="#394d9b", accentSoft="rgba(77,111,240,0.14)", onAccent="#ffffff", userbg="#4d6ff0",
         ok="#4cc17f", warn="#e0a33c", danger="#ef6b5b", dangerSoft="rgba(239,107,91,0.14)",
     ),
     "light": dict(
@@ -25,11 +25,11 @@ QPushButton#Nav:checked{background:@accentSoft;color:@text;font-weight:700;}
 QListWidget#PanelList{background:@surface;border:1px solid @border;border-radius:14px;padding:8px;}
 QListWidget#PanelList::item{padding:12px 10px;border-bottom:1px solid @border;}
 QLabel#AgentInfo{background:@surface;border:1px solid @border;border-radius:14px;padding:16px;line-height:1.5;}
-QFrame#Composer{background:#303030;border:1px solid #383838;border-radius:30px;min-height:56px;}\nQFrame#Composer QLineEdit{selection-background-color:@accent;}
+QFrame#Composer{background:@surface;border:1px solid @border;border-radius:26px;}
 QFrame#Composer QLineEdit{background:transparent;border:0;padding:6px 8px;font-size:11pt;}
-QFrame#BubbleUser{background:@userbg;border-radius:20px;}
+QFrame#BubbleUser{background:@userbg;border-radius:18px;}
 QFrame#BubbleUser QLabel{color:#ffffff;}
-QFrame#BubbleAgent{background:#222222;border-radius:20px;}
+QFrame#BubbleAgent{background:@surface2;border-radius:18px;}
 QFrame#BubbleAgent QLabel{background:transparent;}
 QFrame#BubbleAgent QWidget{background:transparent;}
 QFrame#BubbleAgent QPushButton{background:@hover;}
@@ -37,7 +37,7 @@ QFrame#BubbleAgent QPushButton#Primary{background:@accent;}
 QPushButton{background:@surface2;border:0;border-radius:12px;padding:8px 14px;}
 QPushButton:hover{background:@hover;}
 QPushButton#Primary,QPushButton#Send{background:@accent;color:@onAccent;font-weight:600;}
-QPushButton#Send{min-width:40px;max-width:40px;min-height:40px;border-radius:20px;padding:0;font-size:13pt;}
+QPushButton#Send{min-width:36px;max-width:36px;min-height:36px;border-radius:18px;padding:0;font-size:13pt;}
 QPushButton#Suggest{background:@surface;border:1px solid @border;border-radius:16px;padding:14px 16px;text-align:left;}
 QPushButton#Suggest:hover{background:@hover;}
 QPushButton#TaskHead{background:transparent;text-align:left;color:@muted;padding:4px 0;}

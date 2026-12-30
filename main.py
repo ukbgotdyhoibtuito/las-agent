@@ -42,7 +42,7 @@ SUGGESTIONS=("오늘 할 일 정리해줘","내 이름은 민수야. 기억해�
 
 class MainWindow(QMainWindow):
  def __init__(self):
-  super().__init__(); prepare_storage(); self.setWindowTitle("Local AI Studio Agent"); self.resize(1280,850); self.setMinimumSize(900,680)
+  super().__init__(); prepare_storage(); self.setWindowTitle("Local AI Studio Agent"); self.resize(980,760)
   self.engine=EngineController(); self.engine.started.connect(self._engine_started); self.engine.failed.connect(self._show_error)
   self.engine.stopped.connect(self._engine_stopped)
   self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.typing=None; self.scheduled=False
@@ -64,7 +64,7 @@ class MainWindow(QMainWindow):
   composer=QFrame(); composer.setObjectName("Composer"); line=QHBoxLayout(composer); line.setContentsMargins(14,8,8,8)
   line.addWidget(self.input,1); line.addWidget(self.send_button)
   self.status=QLabel(""); self.status.setObjectName("Muted"); self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-  bottom=QWidget(); bottom.setMaximumWidth(820); box=QVBoxLayout(bottom); box.setContentsMargins(0,0,0,0); box.addWidget(composer); box.addWidget(self.status)
+  bottom=QWidget(); bottom.setMaximumWidth(780); box=QVBoxLayout(bottom); box.setContentsMargins(0,0,0,0); box.addWidget(composer); box.addWidget(self.status)
   low=QHBoxLayout(); low.addStretch(1); low.addWidget(bottom,100); low.addStretch(1)
   chat_page=QWidget(); root=QVBoxLayout(chat_page); root.setContentsMargins(18,12,18,10); root.addLayout(header); root.addWidget(self.scroll,1); root.addLayout(low)
   self.pages=QStackedWidget(); self.pages.addWidget(chat_page); self.section_lists={}
@@ -210,7 +210,7 @@ class MainWindow(QMainWindow):
  def _button(self,text,action):
   button=QPushButton(text); button.clicked.connect(lambda _=False:action()); return button
  def _reset_view(self):
-  page=QWidget(); outer=QHBoxLayout(page); column=QWidget(); column.setMaximumWidth(820)
+  page=QWidget(); outer=QHBoxLayout(page); column=QWidget(); column.setMaximumWidth(760)
   self.column=QVBoxLayout(column); self.column.setSpacing(14); outer.addStretch(1); outer.addWidget(column,100); outer.addStretch(1)
   self.welcome=None; self.scroll.setWidget(page)
  def _show(self): self.showNormal(); self.raise_(); self.activateWindow()
@@ -251,7 +251,7 @@ class MainWindow(QMainWindow):
  def _label(self,text,markdown):
   label=QLabel(text); label.setTextFormat(Qt.TextFormat.MarkdownText if markdown else Qt.TextFormat.PlainText); label.setWordWrap(True)
   label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-  label.setMinimumWidth(min(560,max(label.fontMetrics().horizontalAdvance(l) for l in (text.split("\n") or [""]))+24)); label.setMaximumWidth(610)
+  label.setMinimumWidth(min(480,max(label.fontMetrics().horizontalAdvance(l) for l in (text.split("\n") or [""]))+24)); label.setMaximumWidth(540)
   return label
  def _add_user(self,text): self._bubble("BubbleUser",self._label(text,False),True)
  def _add_agent(self,text): return self._bubble("BubbleAgent",self._label(text,True))
