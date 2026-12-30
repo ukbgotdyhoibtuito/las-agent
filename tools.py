@@ -1,5 +1,6 @@
 from __future__ import annotations
 import datetime, os, sqlite3
+import web
 from pathlib import Path, PureWindowsPath
 from engine import DATA, WORKSPACE
 
@@ -10,7 +11,8 @@ TOOL_SPECS=[
  {"name":"memory","description":"기억 저장/조회. action=save 또는 search. 인수: action, content(save일 때), query(search일 때)."},
  {"name":"todo","description":"할 일 조회/추가/완료. action=list, add 또는 complete. 인수: action, title(add일 때), task_id(complete일 때)."},
  {"name":"time","description":"지금 날짜와 시각 확인. 인수 없음."},
- {"name":"reminder","description":"정한 시각에 먼저 알려 주는 예약. action=add, list 또는 cancel. 인수: action, when('YYYY-MM-DD HH:MM', add일 때), content(add일 때), reminder_id(cancel일 때). 날짜를 모르면 먼저 time 도구를 쓴다."},
+ {"name":"reminder","description":"정한 시각에 스스로 할 일 예약. 그 시각이 되면 content 를 네가 직접 수행해 결과를 알린다. action=add, list 또는 cancel. 인수: action, when('YYYY-MM-DD HH:MM', add일 때), content(add일 때), repeat('daily' 면 매일), reminder_id(cancel일 때). 날짜를 모르면 먼저 time 도구를 쓴다."},
+ {"name":"web","description":"인터넷 검색과 페이지 읽기. action=search 또는 open. 인수: action, query(search일 때), url(open일 때)."},
 ]
 TOOL_NAMES={t["name"] for t in TOOL_SPECS}
 def _db():
@@ -18,6 +20,8 @@ def _db():
  db.execute("CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY,content TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
  db.execute("CREATE TABLE IF NOT EXISTS todos(id INTEGER PRIMARY KEY,title TEXT NOT NULL,done INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,completed_at TEXT)")
  db.execute("CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY,content TEXT NOT NULL,due TEXT NOT NULL,done INTEGER DEFAULT 0)")
+ if "repeat" not in [c[1] for c in db.execute("PRAGMA table_info(reminders)")]:
+  db.execute("ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''")
  db.commit(); return db
 def _safe_path(raw):
  WORKSPACE.mkdir(parents=True,exist_ok=True); value=str(raw or "").strip(); win=PureWindowsPath(value); rel=Path(value)
@@ -35,6 +39,10 @@ def execute_tool(name,args):
  if name=="time": return {"now":datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M (%A) %z")}
  if name not in TOOL_NAMES or not isinstance(args,dict): raise ValueError("알 수 없는 도구 또는 잘못된 인수입니다.")
  action=str(args.get("action",""))
+ if name=="web":
+  if action=="search": return web.search(str(args.get("query","")).strip())
+  if action=="open": return web.read(str(args.get("url","")).strip())
+  raise ValueError("web action은 search 또는 open입니다.")
  if name=="workspace" and action=="list":
   WORKSPACE.mkdir(parents=True,exist_ok=True)
   files=sorted(p.relative_to(WORKSPACE).as_posix() for p in WORKSPACE.rglob("*") if p.is_file())
@@ -62,7 +70,8 @@ def execute_tool(name,args):
     except ValueError: raise ValueError("when 은 'YYYY-MM-DD HH:MM' 형식이어야 합니다.")
     if not content or len(content)>300: raise ValueError("예약 내용은 1~300자여야 합니다.")
     if due<=datetime.datetime.now(): raise ValueError("지난 시각입니다. time 도구로 지금 시각을 확인하세요.")
-    cur=db.execute("INSERT INTO reminders(content,due) VALUES(?,?)",(content,due.strftime("%Y-%m-%d %H:%M"))); db.commit()
+    repeat="daily" if args.get("repeat")=="daily" else ""
+    cur=db.execute("INSERT INTO reminders(content,due,repeat) VALUES(?,?,?)",(content,due.strftime("%Y-%m-%d %H:%M"),repeat)); db.commit()
     return {"added":True,"id":cur.lastrowid,"when":due.strftime("%Y-%m-%d %H:%M")}
    if action=="list":
     rows=db.execute("SELECT id,content,due FROM reminders WHERE done=0 ORDER BY due").fetchall()
@@ -97,12 +106,13 @@ def execute_tool(name,args):
  finally: db.close()
 def requires_approval(name,args):
  action=str(args.get("action",""))
- return (name=="workspace" and action=="write") or (name=="memory" and action=="save") or (name=="todo" and action in {"add","complete"}) or (name=="reminder" and action in {"add","cancel"})
+ return name=="web" or (name=="workspace" and action=="write") or (name=="memory" and action=="save") or (name=="todo" and action in {"add","complete"}) or (name=="reminder" and action in {"add","cancel"})
 def approval_description(name,args):
  action=str(args.get("action",""))
  if name=="workspace": return f"작업 폴더 파일 쓰기\n대상: {args.get('path','')}\n내용:\n{str(args.get('content',''))}"
  if name=="memory": return f"기억 저장\n내용:\n{args.get('content','')}"
- if name=="reminder": return f"예약 추가\n{args.get('when','')} · {args.get('content','')}" if action=="add" else f"예약 취소\nID: {args.get('reminder_id','')}"
+ if name=="web": return f"웹 검색\n{args.get('query','')}" if action=="search" else f"웹 페이지 열기\n{args.get('url','')}"
+ if name=="reminder": return f"예약 추가{' (매일)' if args.get('repeat')=='daily' else ''}\n{args.get('when','')} · {args.get('content','')}" if action=="add" else f"예약 취소\nID: {args.get('reminder_id','')}"
  if action=="add": return f"할 일 추가\n제목: {args.get('title','')}"
  return f"할 일 완료 처리\nID: {args.get('task_id','')}"
 
@@ -116,9 +126,16 @@ def delete_item(table,item_id):
  try: db.execute(f"DELETE FROM {table} WHERE id=?",(item_id,)); db.commit()
  finally: db.close()
 def take_due():
- """시각이 된 예약을 꺼내고 끝난 것으로 표시한다."""
+ """시각이 된 예약 하나를 꺼낸다. 매일 반복은 다음 날로 넘긴다."""
  db=_db()
  try:
-  rows=db.execute("SELECT id,content FROM reminders WHERE done=0 AND due<=?",(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),)).fetchall()
-  db.executemany("UPDATE reminders SET done=1 WHERE id=?",[(r[0],) for r in rows]); db.commit(); return [r[1] for r in rows]
+  now=datetime.datetime.now()
+  row=db.execute("SELECT id,content,due,repeat FROM reminders WHERE done=0 AND due<=? ORDER BY due LIMIT 1",(now.strftime("%Y-%m-%d %H:%M"),)).fetchone()
+  if not row: return None
+  if row[3]=="daily":
+   due=datetime.datetime.strptime(row[2],"%Y-%m-%d %H:%M")
+   while due<=now: due+=datetime.timedelta(days=1)
+   db.execute("UPDATE reminders SET due=? WHERE id=?",(due.strftime("%Y-%m-%d %H:%M"),row[0]))
+  else: db.execute("UPDATE reminders SET done=1 WHERE id=?",(row[0],))
+  db.commit(); return row[1]
  finally: db.close()

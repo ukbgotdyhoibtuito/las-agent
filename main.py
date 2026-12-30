@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
   super().__init__(); prepare_storage(); self.setWindowTitle("Local AI Studio Agent"); self.resize(980,760)
   self.engine=EngineController(); self.engine.started.connect(self._engine_started); self.engine.failed.connect(self._show_error)
   self.engine.stopped.connect(self._engine_stopped)
-  self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.typing=None
+  self.worker=None; self.download=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.typing=None; self.scheduled=False
   self.history=load_json(HISTORY,[])  # 대화 한 번(턴)마다 메시지 목록 하나
   header=QHBoxLayout(); logo=QLabel(); mark=QPixmap.fromImage(draw_logo(48,PALETTES["light" if QApplication.styleHints().colorScheme()==Qt.ColorScheme.Light else "dark"]["text"])); mark.setDevicePixelRatio(2); logo.setPixmap(mark); header.addWidget(logo); header.addWidget(QLabel("Local AI Studio Agent")); header.addStretch(1)
   self.model_button=self._button("모델 선택",self._pick_model); header.addWidget(self.model_button)
@@ -109,19 +109,20 @@ class MainWindow(QMainWindow):
  def _show(self): self.showNormal(); self.raise_(); self.activateWindow()
  def _quit(self): self.quitting=True; self.close(); QApplication.quit()
  def _check_reminders(self):
-  if self.worker and self.worker.isRunning(): return  # 대화 중이면 끝난 뒤에 알린다
-  for content in take_due():
-   text="⏰ 알려 드릴 시간이에요: "+content
-   self._add_agent(text)
-   self._turn([{"role":"user","content":json.dumps({"type":"reminder","content":content},ensure_ascii=False)},
-    {"role":"assistant","content":json.dumps({"type":"answer","content":text},ensure_ascii=False)}])
-   if self.tray: self.tray.showMessage("Local AI Studio Agent",content,make_icon(),15000)
-   QApplication.alert(self)
+  """예약한 시각이 되면 모델이 직접 그 일을 한다. 모델이 꺼져 있으면 알림만 보낸다."""
+  if self.pending or (self.worker and self.worker.isRunning()): return
+  content=take_due()
+  if not content: return
+  self._add_agent("⏰ 예약한 일: "+content); QApplication.alert(self)
+  if self.engine_ready: self.scheduled=True; self._run("[예약된 일] "+content)
+  else: self._notify(content)
+ def _notify(self,text):
+  if self.tray: self.tray.showMessage("Local AI Studio Agent",text[:200],make_icon(),15000)
  def _render_history(self):
   self._reset_view(); self.column.addStretch(1)
   if not self.history: self._add_agent("안녕하세요! 할 일이나 기억할 것, 파일 작업을 편하게 말해 주세요.")
   for turn in self.history:
-   if not turn[0]["content"].startswith('{"type": "reminder"'): self._add_user(turn[0]["content"])
+   if not turn[0]["content"].startswith(("[예약된 일]",'{"type": "reminder"')): self._add_user(turn[0]["content"])
    self._add_agent(json.loads(turn[-1]["content"])["content"])
  def _append(self,widget): self.column.addWidget(widget)
  def _bubble(self,name,widget,right=False):
@@ -209,13 +210,16 @@ class MainWindow(QMainWindow):
   if self.typing: self.typing.hide(); self.typing.deleteLater(); self.typing=None
  def _turn(self,turn):
   self.history=(self.history+[turn])[-50:]; save_json(HISTORY,self.history)
- def _answer(self,text): self._hide_typing(); self._add_agent(text)
+ def _answer(self,text):
+  self._hide_typing(); self._add_agent(text)
+  if self.scheduled: self._notify(text)
  def _agent_error(self,message): self._hide_typing(); self._add_agent("문제가 생겼어요: "+message)
  def _finished(self):
-  self._busy(False); self._hide_typing()
+  self._busy(False); self._hide_typing(); self.scheduled=False
  def _approve(self,request):
   """승인은 대화 안의 카드로 묻는다."""
   QApplication.alert(self); self._hide_typing()
+  if self.scheduled: self._notify("예약한 일을 하려면 허락이 필요해요.")
   card=QWidget(); box=QVBoxLayout(card); box.setContentsMargins(0,0,0,0)
   box.addWidget(self._label("이 작업을 해도 될까요?\n\n"+request.description,False))
   row=QHBoxLayout(); box.addLayout(row)
