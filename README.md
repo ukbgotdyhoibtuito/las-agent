@@ -18,6 +18,9 @@
 - 기억·할 일 보기·삭제, 작업 폴더 열기
 - 업데이트: 실행 시 새 `agent-build-N` 이 있으면 알림, `업데이트 확인` 버튼. `data/` 는 보존 (`updater.py`)
 
+## 아이콘
+Local AI Studio 의 파랑 + ✳ 에 도는 궤도와 점을 더함. 그림은 `app_icon.py`, `python app_icon.py` 로 `assets/app.ico` 재생성(Pillow 필요).
+
 ## 구조
 | 경로 | 역할 |
 |---|---|

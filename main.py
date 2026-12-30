@@ -6,6 +6,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QFrame,QGridLayout,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,
  QMainWindow,QMenu,QMessageBox,QPushButton,QPlainTextEdit,QScrollArea,QTabWidget,QVBoxLayout,QWidget)
 from agent import AgentWorker
+from app_icon import make_icon
 from ui import TaskTimeline,stylesheet
 from engine import DATA,MODEL_DIR,WORKSPACE,EngineController,prepare_storage
 from tools import delete_item,saved_items
@@ -44,7 +45,7 @@ class MainWindow(QMainWindow):
   self.engine.stopped.connect(self._engine_stopped)
   self.worker=None; self.engine_ready=False; self.selected_model=None; self.pending=None; self.timeline=None; self.used_tool=False
   self.history=load_json(HISTORY,[])  # 대화 한 번(턴)마다 메시지 목록 하나
-  header=QHBoxLayout(); header.addWidget(QLabel("✳  Local AI Studio Agent")); header.addStretch(1)
+  header=QHBoxLayout(); logo=QLabel(); logo.setPixmap(make_icon().pixmap(24,24)); header.addWidget(logo); header.addWidget(QLabel("Local AI Studio Agent")); header.addStretch(1)
   self.model_button=self._button("모델 선택",self._pick_model); header.addWidget(self.model_button)
   self.new_button=self._button("새 대화",self._new_chat); header.addWidget(self.new_button)
   more=QPushButton("⋯"); menu=QMenu(self); more.setMenu(menu); header.addWidget(more)
@@ -200,6 +201,7 @@ class MainWindow(QMainWindow):
 def main():
  app=QApplication(sys.argv); app.setApplicationName("Local AI Studio Agent")
  dark=app.styleHints().colorScheme()!=Qt.ColorScheme.Light; app.setStyleSheet(stylesheet(dark))
+ app.setWindowIcon(make_icon())
  window=MainWindow(); window.show()
  if can_update(): QTimer.singleShot(2000,window.check_update)
  return app.exec()
