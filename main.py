@@ -369,13 +369,15 @@ class MainWindow(QMainWindow):
   self.engine.stop(); event.accept()
 
 def main():
+ if sys.platform=="win32":  # 창을 만들기 전에 앱 ID 를 정해야 작업 표시줄이 이 앱의 아이콘을 쓴다
+  import ctypes; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ukbgotdyhoibtuito.LocalAIStudioAgent")
  app=QApplication(sys.argv); app.setApplicationName("Local AI Studio Agent")
  dark=app.styleHints().colorScheme()!=Qt.ColorScheme.Light; app.setStyleSheet(stylesheet(dark))
  app.setWindowIcon(make_icon())
  prepare_storage(); lock=QLockFile(str(DATA/"app.lock"))
  if not lock.tryLock(100):
   QMessageBox.information(None,"Local AI Studio Agent","이미 실행 중이에요. 작업 표시줄 오른쪽 아이콘에서 열어 주세요."); return 0
- window=MainWindow(); window.show()
+ window=MainWindow(); window.setWindowIcon(make_icon()); window.show()
  if window.tray: app.setQuitOnLastWindowClosed(False)
  if can_update(): QTimer.singleShot(2000,window.check_update)
  return app.exec()
