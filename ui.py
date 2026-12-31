@@ -16,7 +16,7 @@ PALETTES = {
 }
 
 QSS = """
-QWidget{background:@bg;color:@text;font-size:10.5pt;}
+QWidget{background:@bg;color:@text;font-family:'Pretendard','Segoe UI','Malgun Gothic';font-size:10.5pt;}
 QLabel,QCheckBox{background:transparent;}
 QFrame#Sidebar{background:@side;border-right:1px solid @border;}
 QLabel#Brand{font-size:12pt;font-weight:700;padding:6px 8px;}

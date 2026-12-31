@@ -37,7 +37,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: ./scripts/prepare-engine.ps1
       - name: Build portable application
-        run: pyinstaller --noconfirm --clean --windowed --onedir --icon assets/app.ico --name "Local AI Studio Agent" main.py
+        run: pyinstaller --noconfirm --clean --windowed --onedir --icon assets/app.ico --add-data "assets/fonts;assets/fonts" --name "Local AI Studio Agent" main.py
       - name: Assemble portable folder
         shell: pwsh
         run: |

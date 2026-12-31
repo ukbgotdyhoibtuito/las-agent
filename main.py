@@ -3,7 +3,7 @@ import json, os, sys
 from datetime import date
 from pathlib import Path
 from PySide6.QtCore import QLockFile, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices,QPixmap
+from PySide6.QtGui import QDesktopServices,QFont,QFontDatabase,QPixmap
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QFrame,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,
  QMainWindow,QMenu,QMessageBox,QPushButton,QSystemTrayIcon,QScrollArea,QTabWidget,QVBoxLayout,QWidget)
 from agent import AgentWorker
@@ -288,11 +288,15 @@ class MainWindow(QMainWindow):
   if self.worker and self.worker.isRunning(): self.worker.stop(); self.worker.wait(1500)
   self.engine.stop(); event.accept()
 
+def load_fonts():
+  """웹·데스크톱과 같은 글꼴(Pretendard)을 앱에 담아 쓴다."""
+  for path in (Path(__file__).resolve().parent/"assets"/"fonts").glob("*.otf"): QFontDatabase.addApplicationFont(str(path))
+
 def main():
  if sys.platform=="win32":  # 창을 만들기 전에 앱 ID 를 정해야 작업 표시줄이 이 앱의 아이콘을 쓴다
   import ctypes; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ukbgotdyhoibtuito.LocalAIStudioAgent")
  app=QApplication(sys.argv); app.setApplicationName("Local AI Studio Agent")
- dark=app.styleHints().colorScheme()!=Qt.ColorScheme.Light; app.setStyleSheet(stylesheet(dark))
+ dark=app.styleHints().colorScheme()!=Qt.ColorScheme.Light; load_fonts(); app.setFont(QFont("Pretendard",10)); app.setStyleSheet(stylesheet(dark))
  app.setWindowIcon(make_icon())
  prepare_storage(); lock=QLockFile(str(DATA/"app.lock"))
  if not lock.tryLock(100):
